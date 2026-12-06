@@ -120,7 +120,7 @@ Assert(!SeoTextHelper.ValidateTranslation(srcEn,
 var sourceVi = "Cô gái quý tộc trẻ tuổi gặp chàng họa sĩ nghèo trên chuyến hải trình đầu tiên vượt Đại Tây Dương đầy sóng gió và hiểm nguy bất ngờ giữa đại dương lạnh giá.";
 var corpus = "Titanic | James Cameron | Leonardo DiCaprio | Kate Winslet | Mỹ | Tình Cảm | Chính Kịch | Vietsub | HD | " + sourceVi;
 var goodIntro =
-    "Tác phẩm kinh điển ra mắt năm 1997 của điện ảnh Mỹ đưa khán giả trở về không gian sang trọng nhưng đầy phân cách giai cấp trên biển khơi. " +
+    "Bộ phim ra mắt năm 1997 của điện ảnh Mỹ đưa khán giả trở về không gian sang trọng nhưng đầy phân cách giai cấp trên biển khơi. " +
     "Dưới bàn tay dàn dựng của đạo diễn James Cameron, câu chuyện kết hợp hài hòa giữa sắc thái tình cảm sâu lắng và nhịp điệu chính kịch căng thẳng, " +
     "tạo nên bầu không khí vừa lãng mạn vừa hồi hộp xuyên suốt thời lượng phim lẻ.\n\n" +
     "Sức hút lớn của bộ phim đến từ màn tung hứng giàu cảm xúc giữa Leonardo DiCaprio và Kate Winslet khi hóa thân thành hai con người thuộc hai thế giới hoàn toàn đối lập. " +
@@ -159,8 +159,48 @@ Assert(copyErr.Contains("12 từ"), $"Copy error must mention 12-word overlap: {
 var adjacentEntities = SeoTextHelper.FindUnrecognizedCapitalizedPhrases("Tác phẩm điện ảnh Âu Mỹ Ám Ảnh mang không khí hồi hộp.", "Ám Ảnh | Âu Mỹ | Kinh Dị");
 Equal(0, adjacentEntities.Count, "adjacent valid JSON entities allowed");
 
+// "Việt Nam" luôn hợp lệ, tên người lạ vẫn bị bắt
+Equal(0, SeoTextHelper.FindUnrecognizedCapitalizedPhrases("Phim có bản thuyết minh cho khán giả Việt Nam theo dõi.", "Ám Ảnh | Âu Mỹ").Count, "Việt Nam allowed");
+Assert(SeoTextHelper.FindUnrecognizedCapitalizedPhrases("Phim có sự tham gia của Tom Hanks.", "Ám Ảnh | Âu Mỹ").Count > 0, "unknown person still flagged");
+
 // Word count bounds
 Assert(!SeoTextHelper.ValidateSeoIntro("Đoạn giới thiệu quá ngắn chỉ có vài chục chữ tiếng Việt.", sourceVi, corpus, null, out _, out _, out _),
     "Too short intro (<100 words) must be rejected");
+
+// 6. Bộ lọc siết cho tự duyệt: cụm sáo rỗng, từ cường điệu, "chắp bút" cho đạo diễn
+foreach (var cliche in SeoTextHelper.ClichePhrases)
+{
+    var withCliche = goodIntro.Replace("Hiện tác phẩm có bản Vietsub", $"Phim {cliche} khi có bản Vietsub");
+    Assert(!SeoTextHelper.ValidateSeoIntro(withCliche, sourceVi, corpus, null, out _, out var clErr, out _),
+        $"Cliche '{cliche}' must be rejected");
+    Assert(clErr.Contains("sáo rỗng"), $"Cliche error must say sáo rỗng: {clErr}");
+}
+foreach (var hype in SeoTextHelper.UnverifiedHypePhrases)
+{
+    var withHype = goodIntro.Replace("Bộ phim ra mắt", $"Bộ phim {hype} ra mắt");
+    Assert(!SeoTextHelper.ValidateSeoIntro(withHype, sourceVi, corpus, null, out _, out var hyErr, out _),
+        $"Hype '{hype}' not in source must be rejected");
+    Assert(hyErr.Contains("cường điệu"), $"Hype error must say cường điệu: {hyErr}");
+    // Có trong mô tả nguồn thì được phép
+    Assert(SeoTextHelper.ValidateSeoIntro(withHype, sourceVi + " Câu chuyện " + hype + ".", corpus + " " + hype, null, out _, out var hyOkErr, out _),
+        $"Hype '{hype}' present in source must pass, got: {hyOkErr}");
+}
+// Ranh giới từ: "crush" trong từ khác không bị bắt nhầm; "Mãn nhãn" viết hoa vẫn bị bắt
+Assert(!SeoTextHelper.ContainsPhrase("crushed", "crush"), "crush inside another word is not a match");
+Assert(SeoTextHelper.ContainsPhrase("Mãn nhãn từng khung hình", "mãn nhãn"), "case-insensitive cliche match");
+
+var directors = new List<string> { "James Cameron" };
+var chapBut = goodIntro.Replace("Dưới bàn tay dàn dựng của đạo diễn James Cameron", "Được James Cameron chắp bút");
+Assert(!SeoTextHelper.ValidateSeoIntro(chapBut, sourceVi, corpus, null, out _, out var cbErr, out _, directors),
+    "'chắp bút' for a director must be rejected");
+Assert(cbErr.Contains("chắp bút"), $"chắp bút error message: {cbErr}");
+Assert(SeoTextHelper.ValidateSeoIntro(chapBut, sourceVi, corpus, null, out _, out _, out _, null),
+    "'chắp bút' without known director list is not judged");
+Assert(SeoTextHelper.ValidateSeoIntro(goodIntro, sourceVi, corpus, null, out _, out _, out _, directors),
+    "Good intro still passes with director list");
+
+// Ngày giờ Việt Nam: mốc đầu ngày phải <= hiện tại và cách không quá 24 giờ
+var dayStart = MovieWeb.Jobs.SeoIntroGenerateJob.VietnamDayStartLocal(DateTime.UtcNow);
+Assert(dayStart <= DateTime.Now && DateTime.Now - dayStart < TimeSpan.FromHours(24), $"VN day start sane: {dayStart}");
 
 Console.WriteLine($"PASS: {checks} SEO Đợt A unit checks succeeded.");

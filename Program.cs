@@ -573,8 +573,9 @@ RecurringJob.AddOrUpdate<MovieWeb.Jobs.CleanupUnconfirmedUsersJob>(
     }
 );
 
-/*===== SEO ĐỢT A: DỊCH MÔ TẢ & VIẾT GIỚI THIỆU RIÊNG (SAU FEATURE FLAG) =====*/
-if (app.Configuration.GetValue("FeatureFlags:SeoContentJobs", false))
+/*===== SEO ĐỢT A: DỊCH MÔ TẢ & VIẾT GIỚI THIỆU RIÊNG =====*/
+// Luôn đăng ký; mỗi lượt tự đọc công tắc trong /Admin/SeoContent (SiteSettings) và thoát ngay nếu đang tắt,
+// nên bật/tắt có hiệu lực không cần khởi động lại app.
 {
     var vnTz = TimeZoneInfo.FindSystemTimeZoneById(
         OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok");
@@ -590,11 +591,6 @@ if (app.Configuration.GetValue("FeatureFlags:SeoContentJobs", false))
         cronExpression: "30 * * * *",
         options: new RecurringJobOptions { TimeZone = vnTz }
     );
-}
-else
-{
-    RecurringJob.RemoveIfExists(SeoTranslateDescriptionJob.RecurringJobId);
-    RecurringJob.RemoveIfExists(SeoIntroGenerateJob.RecurringJobId);
 }
 
 }

@@ -6,6 +6,7 @@ using Microsoft.Extensions.Caching.Memory;
 using MovieWeb.Data;
 using MovieWeb.Helpers;
 using MovieWeb.Services;
+using MovieWeb.Services.Interfaces;
 
 namespace MovieWeb.Jobs;
 
@@ -23,30 +24,39 @@ public sealed class SeoTranslateDescriptionJob
     private readonly IConfiguration _configuration;
     private readonly IMemoryCache _cache;
     private readonly ILogger<SeoTranslateDescriptionJob> _logger;
+    private readonly ISiteSettingsService _siteSettings;
 
     public SeoTranslateDescriptionJob(
         MovieWebDbContext context,
         IGeminiService geminiService,
         IConfiguration configuration,
         IMemoryCache cache,
-        ILogger<SeoTranslateDescriptionJob> logger)
+        ILogger<SeoTranslateDescriptionJob> logger,
+        ISiteSettingsService siteSettings)
     {
         _context = context;
         _geminiService = geminiService;
         _configuration = configuration;
         _cache = cache;
         _logger = logger;
+        _siteSettings = siteSettings;
     }
 
+    // Lượt theo giờ: đọc cấu hình trong /Admin/SeoContent (SiteSettings); đang tắt thì thoát ngay, không gọi Gemini.
+    // ignoreFeatureFlag = true: nút "Chạy ngay" của admin.
     [AutomaticRetry(Attempts = 0)]
-    public Task ExecuteAsync(bool ignoreFeatureFlag = false) =>
-        RunBatchAsync(ignoreFeatureFlag, DefaultMaxMoviesPerRun, CancellationToken.None);
-
-    public async Task<SeoJobRunResult> RunBatchAsync(bool ignoreFeatureFlag, int maxMovies, CancellationToken cancellationToken = default)
+    public async Task ExecuteAsync(bool ignoreFeatureFlag = false)
     {
-        if (!ignoreFeatureFlag && !_configuration.GetValue("FeatureFlags:SeoContentJobs", false))
+        var settings = await SeoJobSettings.LoadAsync(_siteSettings, _configuration);
+        await RunBatchAsync(ignoreFeatureFlag, settings.TranslatePerRun, CancellationToken.None, settings);
+    }
+
+    public async Task<SeoJobRunResult> RunBatchAsync(bool ignoreFeatureFlag, int maxMovies, CancellationToken cancellationToken = default, SeoJobSettings? settings = null)
+    {
+        settings ??= await SeoJobSettings.LoadAsync(_siteSettings, _configuration);
+        if (!ignoreFeatureFlag && !settings.TranslateEnabled)
         {
-            _logger.LogInformation("[SEO Translate] Bỏ qua vì FeatureFlags:SeoContentJobs đang tắt.");
+            _logger.LogInformation("[SEO Translate] Bỏ qua vì công tắc \"Dịch mô tả\" trong /Admin/SeoContent đang tắt.");
             return new SeoJobRunResult(0, 0, 0, 0, false);
         }
 

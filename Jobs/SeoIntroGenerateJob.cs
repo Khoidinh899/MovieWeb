@@ -4,10 +4,12 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using MovieWeb.Data;
 using MovieWeb.Helpers;
 using MovieWeb.Models.Entities;
 using MovieWeb.Services;
+using MovieWeb.Services.Interfaces;
 
 namespace MovieWeb.Jobs;
 
@@ -18,11 +20,17 @@ public sealed record SeoIntroJobRunResult(
     int Generated,
     int Skipped,
     int Errors,
-    bool StoppedEarly);
+    bool StoppedEarly,
+    int AutoApproved = 0,
+    int AutoRejected = 0,
+    int KeptDraft = 0);
 
 public sealed class SeoIntroGenerateJob
 {
     public const string RecurringJobId = "seo-generate-priority-intros";
+    public const string AutoApproveAction = "AUTO_APPROVE_SEO_INTRO";
+    public const string AutoRejectAction = "AUTO_REJECT_SEO_INTRO";
+    public const int DefaultAutoApproveMaxPerDay = 50;
     public const int PriorityTopLimit = 500;
     public const int DefaultMaxMoviesPerRun = 50;
     private static readonly TimeSpan MinRequestInterval = TimeSpan.FromSeconds(6); // tối đa 10 request/phút
@@ -38,24 +46,174 @@ public sealed class SeoIntroGenerateJob
     private readonly IConfiguration _configuration;
     private readonly IWebHostEnvironment _env;
     private readonly ILogger<SeoIntroGenerateJob> _logger;
+    private readonly IMemoryCache _cache;
+    private readonly ISiteSettingsService _siteSettings;
 
     public SeoIntroGenerateJob(
         MovieWebDbContext context,
         IGeminiService geminiService,
         IConfiguration configuration,
         IWebHostEnvironment env,
-        ILogger<SeoIntroGenerateJob> logger)
+        ILogger<SeoIntroGenerateJob> logger,
+        IMemoryCache cache,
+        ISiteSettingsService siteSettings)
     {
+        _siteSettings = siteSettings;
         _context = context;
         _geminiService = geminiService;
         _configuration = configuration;
         _env = env;
         _logger = logger;
+        _cache = cache;
     }
 
+    /// <summary>Trạng thái tự duyệt trong một lượt chạy: hạn mức theo ngày giờ Việt Nam.</summary>
+    public sealed class AutoApproveState
+    {
+        public bool Enabled { get; init; }
+        public int MaxPerDay { get; init; }
+        public int UsedToday { get; set; }
+        public int? SystemAdminId { get; init; }
+        public bool HasQuota => Enabled && UsedToday < MaxPerDay;
+    }
+
+    public static DateTime VietnamDayStartLocal(DateTime utcNow)
+    {
+        var vnTz = TimeZoneInfo.FindSystemTimeZoneById(OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok");
+        var vnNow = TimeZoneInfo.ConvertTimeFromUtc(utcNow, vnTz);
+        var startUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(vnNow.Date, DateTimeKind.Unspecified), vnTz);
+        return TimeZoneInfo.ConvertTimeFromUtc(startUtc, TimeZoneInfo.Local);
+    }
+
+    /// <summary>Số bài job đã tự duyệt từ đầu ngày (giờ Việt Nam) tới giờ, đếm qua AdminLogs.</summary>
+    public static Task<int> CountAutoApprovedTodayAsync(MovieWebDbContext context, CancellationToken cancellationToken = default)
+    {
+        var dayStart = VietnamDayStartLocal(DateTime.UtcNow);
+        return context.AdminLogs.AsNoTracking()
+            .CountAsync(l => l.Action == AutoApproveAction && l.CreatedAt >= dayStart, cancellationToken);
+    }
+
+    public async Task<AutoApproveState> LoadAutoApproveStateAsync(SeoJobSettings settings, CancellationToken cancellationToken)
+    {
+        var enabled = settings.AutoApproveActive;
+        var max = settings.AutoApproveMaxPerDay;
+        if (!enabled) return new AutoApproveState { Enabled = false, MaxPerDay = max };
+
+        // AdminLogs cần AdminId: dùng tài khoản admin có Id nhỏ nhất làm "người thực hiện hệ thống" (UserAgent ghi rõ là job).
+        var adminId = await _context.Users.AsNoTracking()
+            .Where(u => u.RoleId == 1)
+            .OrderBy(u => u.Id)
+            .Select(u => (int?)u.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        var dayStart = VietnamDayStartLocal(DateTime.UtcNow);
+        var used = adminId.HasValue
+            ? await CountAutoApprovedTodayAsync(_context, cancellationToken)
+            // Không có admin để ghi AdminLogs: đếm bảo thủ mọi intro được duyệt trong ngày.
+            : await _context.Movies.AsNoTracking()
+                .CountAsync(m => m.SeoIntroStatus == "approved" && m.SeoIntroUpdatedAt >= dayStart, cancellationToken);
+
+        return new AutoApproveState { Enabled = true, MaxPerDay = max, UsedToday = used, SystemAdminId = adminId };
+    }
+
+    private void AddSystemLog(AutoApproveState state, string action, Movie movie, string? oldStatus, string? newStatus, string description)
+    {
+        if (!state.SystemAdminId.HasValue) return;
+        _context.AdminLogs.Add(new AdminLog
+        {
+            AdminId = state.SystemAdminId.Value,
+            Action = action,
+            Description = description,
+            TargetId = movie.MovieId.ToString(),
+            TableName = "Movies",
+            RecordId = movie.MovieId,
+            OldValue = oldStatus,
+            NewValue = newStatus,
+            UserAgent = "system:SeoIntroGenerateJob",
+            CreatedAt = DateTime.Now
+        });
+    }
+
+    private async Task AutoApproveAsync(Movie movie, AutoApproveState state, string? oldStatus, string origin, CancellationToken cancellationToken)
+    {
+        movie.SeoIntroStatus = "approved";
+        movie.SeoIntroUpdatedAt = DateTime.Now;
+        AddSystemLog(state, AutoApproveAction, movie, oldStatus, "approved",
+            $"Tự duyệt intro SEO bởi job ({origin}) cho phim {movie.Name}");
+        await _context.SaveChangesAsync(cancellationToken);
+        state.UsedToday++;
+        _cache.Remove($"movie_detail_{movie.Slug}");
+        _logger.LogInformation("[SEO Intro] AUTO-APPROVED {MovieId} {Slug} ({Origin}, {Used}/{Max} trong ngày)",
+            movie.MovieId, movie.Slug, origin, state.UsedToday, state.MaxPerDay);
+    }
+
+    /// <summary>
+    /// Kiểm lại các intro draft (kể cả bản sinh bằng prompt cũ) bằng bộ lọc hiện tại:
+    /// đạt → tự duyệt trong hạn mức ngày (hết hạn mức thì giữ draft); không đạt → rejected để job viết lại.
+    /// </summary>
+    public async Task<(int Approved, int Rejected, int Kept)> ReviewDraftsAsync(AutoApproveState state, CancellationToken cancellationToken)
+    {
+        if (!state.Enabled) return (0, 0, 0);
+
+        var draftIds = await _context.Movies.AsNoTracking()
+            .Where(m => m.SeoIntroStatus == "draft" && m.SeoIntro != null && m.SeoIntro != "")
+            .OrderBy(m => m.SeoIntroUpdatedAt)
+            .Select(m => m.MovieId)
+            .ToListAsync(cancellationToken);
+
+        int approved = 0, rejected = 0, kept = 0;
+        foreach (var id in draftIds)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var movie = await _context.Movies
+                .Include(m => m.Categories).Include(m => m.Countries).Include(m => m.Directors)
+                .Include(m => m.Actors).Include(m => m.Episodes)
+                .FirstOrDefaultAsync(m => m.MovieId == id, cancellationToken);
+            if (movie == null || movie.SeoIntroStatus != "draft") continue;
+
+            var (_, sourceDescription, corpusText) = BuildFactPayload(movie);
+            var directors = movie.Directors.Select(d => d.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            var valid = SeoTextHelper.ValidateSeoIntro(movie.SeoIntro, sourceDescription, corpusText, null,
+                out _, out var reason, out _, directors);
+
+            if (!valid)
+            {
+                movie.SeoIntroStatus = "rejected";
+                movie.SeoIntroUpdatedAt = DateTime.Now;
+                AddSystemLog(state, AutoRejectAction, movie, "draft", "rejected", $"Tự từ chối intro SEO (bộ lọc mới): {reason}");
+                await _context.SaveChangesAsync(cancellationToken);
+                rejected++;
+                _logger.LogInformation("[SEO Intro] AUTO-REJECTED {MovieId} {Slug}: {Reason}", movie.MovieId, movie.Slug, reason);
+                continue;
+            }
+
+            if (state.HasQuota)
+            {
+                await AutoApproveAsync(movie, state, "draft", "draft cũ", cancellationToken);
+                approved++;
+            }
+            else
+            {
+                kept++;
+            }
+        }
+
+        if (draftIds.Count > 0)
+        {
+            _logger.LogInformation("[SEO Intro] Kiểm lại draft: tự duyệt={Approved}, từ chối={Rejected}, giữ draft (hết hạn mức)={Kept}.",
+                approved, rejected, kept);
+        }
+        return (approved, rejected, kept);
+    }
+
+    // Lượt theo giờ: đọc cấu hình trong /Admin/SeoContent (SiteSettings); đang tắt thì thoát ngay, không gọi Gemini.
+    // ignoreFeatureFlag = true: nút "Chạy ngay" của admin.
     [AutomaticRetry(Attempts = 0)]
-    public Task ExecuteAsync(bool ignoreFeatureFlag = false) =>
-        RunBatchAsync(ignoreFeatureFlag, DefaultMaxMoviesPerRun, CancellationToken.None);
+    public async Task ExecuteAsync(bool ignoreFeatureFlag = false)
+    {
+        var settings = await SeoJobSettings.LoadAsync(_siteSettings, _configuration);
+        await RunBatchAsync(ignoreFeatureFlag, settings.IntroPerRun, CancellationToken.None, settings);
+    }
 
     public List<string> LoadPrioritySlugs(int topCount = PriorityTopLimit)
     {
@@ -78,11 +236,12 @@ public sealed class SeoIntroGenerateJob
         return slugs;
     }
 
-    public async Task<SeoIntroJobRunResult> RunBatchAsync(bool ignoreFeatureFlag, int maxMovies, CancellationToken cancellationToken = default)
+    public async Task<SeoIntroJobRunResult> RunBatchAsync(bool ignoreFeatureFlag, int maxMovies, CancellationToken cancellationToken = default, SeoJobSettings? settings = null)
     {
-        if (!ignoreFeatureFlag && !_configuration.GetValue("FeatureFlags:SeoContentJobs", false))
+        settings ??= await SeoJobSettings.LoadAsync(_siteSettings, _configuration);
+        if (!ignoreFeatureFlag && !settings.IntroEnabled)
         {
-            _logger.LogInformation("[SEO Intro] Bỏ qua vì FeatureFlags:SeoContentJobs đang tắt.");
+            _logger.LogInformation("[SEO Intro] Bỏ qua vì công tắc \"Viết giới thiệu\" trong /Admin/SeoContent đang tắt.");
             return new SeoIntroJobRunResult(0, 0, 0, 0, 0, 0, false);
         }
 
@@ -95,10 +254,17 @@ public sealed class SeoIntroGenerateJob
         try
         {
             var limit = Math.Clamp(maxMovies, 1, DefaultMaxMoviesPerRun);
+
+            // 0. Tự duyệt (sau cờ FeatureFlags:SeoIntroAutoApprove): kiểm lại draft cũ trước khi chọn phim cần viết,
+            //    để bản bị từ chối được viết lại ngay trong lượt này.
+            var autoState = await LoadAutoApproveStateAsync(settings, cancellationToken);
+            var review = await ReviewDraftsAsync(autoState, cancellationToken);
+            int autoApproved = review.Approved, autoRejected = review.Rejected, keptDraft = review.Kept;
+
             var prioritySlugs = LoadPrioritySlugs(PriorityTopLimit);
             if (prioritySlugs.Count == 0)
             {
-                return new SeoIntroJobRunResult(0, 0, 0, 0, 0, 0, false);
+                return new SeoIntroJobRunResult(0, 0, 0, 0, 0, 0, false, autoApproved, autoRejected, keptDraft);
             }
 
             // 1. Tra cứu đúng theo thứ tự: Movies.Slug -> MovieSlugRedirects.OldSlug -> bỏ qua + log (không tự đoán)
@@ -210,6 +376,7 @@ public sealed class SeoIntroGenerateJob
                 }
 
                 var (factJson, sourceDescription, corpusText) = BuildFactPayload(movie);
+                var directorNames = movie.Directors.Select(d => d.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
 
                 try
                 {
@@ -218,7 +385,7 @@ public sealed class SeoIntroGenerateJob
 
                     var valid = SeoTextHelper.ValidateSeoIntro(
                         candidate, sourceDescription, corpusText, existingOpenings,
-                        out var cleaned, out var reason, out var isDuplicateOpening);
+                        out var cleaned, out var reason, out var isDuplicateOpening, directorNames);
 
                     if (!valid && isDuplicateOpening)
                     {
@@ -228,7 +395,7 @@ public sealed class SeoIntroGenerateJob
                         candidate = await _geminiService.GenerateMovieSeoIntroAsync(factJson, dupOpening, cancellationToken);
                         valid = SeoTextHelper.ValidateSeoIntro(
                             candidate, sourceDescription, corpusText, existingOpenings,
-                            out cleaned, out reason, out _);
+                            out cleaned, out reason, out _, directorNames);
                     }
 
                     if (!valid)
@@ -238,10 +405,20 @@ public sealed class SeoIntroGenerateJob
                         continue;
                     }
 
+                    var previousStatus = movie.SeoIntroStatus;
                     movie.SeoIntro = cleaned;
                     movie.SeoIntroStatus = "draft";
                     movie.SeoIntroUpdatedAt = DateTime.Now;
-                    await _context.SaveChangesAsync(cancellationToken);
+                    if (autoState.HasQuota)
+                    {
+                        await AutoApproveAsync(movie, autoState, previousStatus, "bài mới", cancellationToken);
+                        autoApproved++;
+                    }
+                    else
+                    {
+                        await _context.SaveChangesAsync(cancellationToken);
+                        if (autoState.Enabled) keptDraft++;
+                    }
 
                     var newOpening = SeoTextHelper.OpeningSignature(cleaned, 8);
                     if (newOpening.Length > 0) existingOpenings.Add(newOpening);
@@ -269,10 +446,11 @@ public sealed class SeoIntroGenerateJob
                 }
             }
 
-            _logger.LogInformation("[SEO Intro] Kết thúc: đã viết={Generated}, bỏ qua={Skipped}, lỗi={Errors}, dừng sớm={StoppedEarly}.",
-                generated, skipped, errors, stoppedEarly);
+            _logger.LogInformation("[SEO Intro] Kết thúc: đã viết={Generated}, bỏ qua={Skipped}, lỗi={Errors}, dừng sớm={StoppedEarly}, tự duyệt={AutoApproved}, tự từ chối={AutoRejected}, giữ draft={KeptDraft}, đã duyệt hôm nay={Used}/{Max}.",
+                generated, skipped, errors, stoppedEarly, autoApproved, autoRejected, keptDraft, autoState.UsedToday, autoState.MaxPerDay);
 
-            return new SeoIntroJobRunResult(prioritySlugs.Count, missingCount, generated + skipped + errors, generated, skipped, errors, stoppedEarly);
+            return new SeoIntroJobRunResult(prioritySlugs.Count, missingCount, generated + skipped + errors, generated, skipped, errors, stoppedEarly,
+                autoApproved, autoRejected, keptDraft);
         }
         finally
         {

@@ -27,5 +27,7 @@ public sealed class AdminSeoContentViewModel
     public int CurrentPage { get; set; } = 1;
     public int TotalPages { get; set; } = 1;
     public bool SeoContentJobsEnabled { get; set; }
+    public MovieWeb.Helpers.SeoJobSettings JobSettings { get; set; } = new(false, false, false, 50, 200, 50);
+    public int AutoApprovedToday { get; set; }
     public List<AdminSeoContentItemViewModel> Items { get; set; } = [];
 }

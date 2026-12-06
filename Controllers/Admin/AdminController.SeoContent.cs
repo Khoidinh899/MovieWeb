@@ -99,9 +99,12 @@ namespace MovieWeb.Controllers
                 WordCount = SeoTextHelper.CountWords(m.SeoIntro)
             }).ToList();
 
-            var config = HttpContext.RequestServices.GetService<IConfiguration>();
+            var config = HttpContext.RequestServices.GetRequiredService<IConfiguration>();
+            var jobSettings = await SeoJobSettings.LoadAsync(_siteSettingsService, config);
             var viewModel = new AdminSeoContentViewModel
             {
+                JobSettings = jobSettings,
+                AutoApprovedToday = await SeoIntroGenerateJob.CountAutoApprovedTodayAsync(_context),
                 SelectedStatus = selectedStatus,
                 Search = search,
                 DraftCount = draftCount,
@@ -111,11 +114,54 @@ namespace MovieWeb.Controllers
                 TotalMatching = totalMatching,
                 CurrentPage = page,
                 TotalPages = totalPages,
-                SeoContentJobsEnabled = config?.GetValue("FeatureFlags:SeoContentJobs", false) ?? false,
+                SeoContentJobsEnabled = jobSettings.TranslateEnabled || jobSettings.IntroEnabled,
                 Items = items
             };
 
             return View("SeoContent", viewModel);
+        }
+
+        // POST: /Admin/UpdateSeoJobSettings — công tắc & hạn mức job SEO (lưu SiteSettings, có hiệu lực từ lượt chạy kế tiếp)
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> UpdateSeoJobSettings(
+            [FromForm] bool translateEnabled,
+            [FromForm] bool introEnabled,
+            [FromForm] bool autoApproveEnabled,
+            [FromForm] int? autoApproveMaxPerDay,
+            [FromForm] int? translatePerRun,
+            [FromForm] int? introPerRun)
+        {
+            if (!await IsAdminAsync())
+            {
+                return Forbid();
+            }
+
+            if (autoApproveMaxPerDay is null || translatePerRun is null || introPerRun is null)
+            {
+                TempData["ErrorMessage"] = "Vui lòng nhập đủ các ô số.";
+                return RedirectToAction(nameof(SeoContent));
+            }
+
+            var error = SeoJobSettings.Validate(autoApproveMaxPerDay.Value, translatePerRun.Value, introPerRun.Value);
+            if (error != null)
+            {
+                TempData["ErrorMessage"] = "Chưa lưu: " + error;
+                return RedirectToAction(nameof(SeoContent));
+            }
+
+            var config = HttpContext.RequestServices.GetRequiredService<IConfiguration>();
+            var oldSettings = await SeoJobSettings.LoadAsync(_siteSettingsService, config);
+            var newSettings = new SeoJobSettings(translateEnabled, introEnabled, autoApproveEnabled,
+                autoApproveMaxPerDay.Value, translatePerRun.Value, introPerRun.Value);
+            await newSettings.SaveAsync(_siteSettingsService);
+
+            await LogAdminActionAsync("UPDATE_SEO_JOB_SETTINGS",
+                $"Cấu hình job SEO: {oldSettings.Describe()} → {newSettings.Describe()}");
+            _logger.LogInformation("Admin cập nhật cấu hình job SEO: {Old} → {New}", oldSettings.Describe(), newSettings.Describe());
+
+            TempData["SuccessMessage"] = "Đã lưu cấu hình. Thay đổi có hiệu lực từ lượt chạy kế tiếp (job chạy mỗi giờ, phút :00 dịch, phút :30 viết giới thiệu).";
+            return RedirectToAction(nameof(SeoContent));
         }
 
         // POST: /Admin/UpdateSeoContent

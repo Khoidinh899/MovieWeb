@@ -17,8 +17,8 @@
             <h2 class="mb-0 fw-bold">
                 <i class="bi bi-file-earmark-text text-success me-2"></i> Quản Lý &amp; Duyệt Nội Dung SEO Phim
             </h2>
-            <small class="text-muted">
-                Job nền tự động (<code>FeatureFlags:SeoContentJobs</code>):
+            <small class="text-secondary">
+                Job nền tự động:
                 @if (Model.SeoContentJobsEnabled)
                 {
                     <span class="badge bg-success">Đang bật</span>
@@ -35,7 +35,7 @@
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="returnStatus" value="@Model.SelectedStatus" />
                 <button type="submit" class="btn btn-outline-primary"
-                        onclick="return confirm('Đưa job dịch mô tả tiếng Anh sang tiếng Việt (tối đa 200 phim) vào hàng đợi Hangfire ngay bây giờ?');">
+                        onclick="return confirm('Chạy job dịch mô tả ngay bây giờ (tối đa @Model.JobSettings.TranslatePerRun phim)?\n\nLưu ý: việc này gọi Gemini thật và TỐN QUOTA Gemini, kể cả khi công tắc đang tắt.');">
                     <i class="bi bi-translate me-1"></i> Chạy job dịch ngay
                 </button>
             </form>
@@ -43,7 +43,7 @@
                 @Html.AntiForgeryToken()
                 <input type="hidden" name="returnStatus" value="@Model.SelectedStatus" />
                 <button type="submit" class="btn btn-success"
-                        onclick="return confirm('Đưa job viết giới thiệu riêng cho 500 phim ưu tiên (tối đa 50 phim/lượt, lưu dạng draft) vào hàng đợi Hangfire ngay bây giờ?');">
+                        onclick="return confirm('Chạy job viết giới thiệu ngay bây giờ (tối đa @Model.JobSettings.IntroPerRun phim trong 500 phim ưu tiên)?\n\nLưu ý: việc này gọi Gemini thật và TỐN QUOTA Gemini, kể cả khi công tắc đang tắt.');">
                     <i class="bi bi-stars me-1"></i> Chạy job viết giới thiệu ngay
                 </button>
             </form>
@@ -65,12 +65,78 @@
         </div>
     }
 
+    @{ var js = Model.JobSettings; }
+    <div class="card border-0 shadow-sm mb-4" id="seoJobSettingsCard">
+        <div class="card-header bg-white border-0 pt-3">
+            <h5 class="mb-1 fw-bold text-body"><i class="bi bi-sliders text-primary me-2"></i>Cấu hình tự động</h5>
+            <div class="small text-secondary">Bật/tắt có hiệu lực từ lượt chạy kế tiếp, không cần khởi động lại web. Job chạy mỗi giờ: phút :00 dịch mô tả, phút :30 viết giới thiệu.</div>
+        </div>
+        <div class="card-body">
+            <div class="alert alert-light border small mb-3 text-body">
+                <strong>Hôm nay (giờ Việt Nam):</strong>
+                đã tự duyệt <strong id="seoAutoApprovedToday">@Model.AutoApprovedToday</strong>/@js.AutoApproveMaxPerDay bài
+                · đã dịch tổng cộng <strong>@Model.TranslatedCount.ToString("N0")</strong> phim
+                · chờ duyệt <strong>@Model.DraftCount</strong> · đã duyệt <strong>@Model.ApprovedCount</strong> · từ chối <strong>@Model.RejectedCount</strong>
+            </div>
+            <form method="post" asp-action="UpdateSeoJobSettings" asp-controller="Admin" id="seoJobSettingsForm" class="m-0"
+                  onsubmit="return confirm('Lưu cấu hình tự động mới? Thay đổi áp dụng từ lượt chạy kế tiếp.');">
+                @Html.AntiForgeryToken()
+                <div class="row g-3">
+                    <div class="col-md-4">
+                        <div class="form-check form-switch fs-6">
+                            <input class="form-check-input" type="checkbox" role="switch" id="translateEnabled" name="translateEnabled" value="true" @(js.TranslateEnabled ? "checked" : "") />
+                            <label class="form-check-label fw-semibold text-body" for="translateEnabled">Dịch mô tả tiếng Anh</label>
+                        </div>
+                        <div class="small text-secondary">Tự dịch mô tả tiếng Anh sang tiếng Việt, hiện lên trang ngay.</div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="form-check form-switch fs-6">
+                            <input class="form-check-input" type="checkbox" role="switch" id="introEnabled" name="introEnabled" value="true" @(js.IntroEnabled ? "checked" : "") />
+                            <label class="form-check-label fw-semibold text-body" for="introEnabled">Viết giới thiệu</label>
+                        </div>
+                        <div class="small text-secondary">Viết đoạn giới thiệu riêng cho 500 phim ưu tiên.</div>
+                    </div>
+                    <div class="col-md-4">
+                        <div class="form-check form-switch fs-6">
+                            <input class="form-check-input" type="checkbox" role="switch" id="autoApproveEnabled" name="autoApproveEnabled" value="true" @(js.AutoApproveEnabled ? "checked" : "") />
+                            <label class="form-check-label fw-semibold text-body" for="autoApproveEnabled">Tự duyệt</label>
+                        </div>
+                        <div class="small text-secondary">Bài qua bộ lọc tự lên trang, không cần duyệt tay. Tắt thì bài nằm ở "Chờ duyệt".</div>
+                    </div>
+
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold text-body" for="autoApproveMaxPerDay">Số bài tự duyệt mỗi ngày</label>
+                        <input type="number" class="form-control" id="autoApproveMaxPerDay" name="autoApproveMaxPerDay"
+                               min="@MovieWeb.Helpers.SeoJobSettings.MaxPerDayMin" max="@MovieWeb.Helpers.SeoJobSettings.MaxPerDayMax" step="1" required value="@js.AutoApproveMaxPerDay" />
+                        <div class="small text-secondary">Từ 0 đến 200 (0 = không tự duyệt bài nào). Khuyên dùng 50, không nên quá 100.</div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold text-body" for="translatePerRun">Số phim dịch mỗi lượt</label>
+                        <input type="number" class="form-control" id="translatePerRun" name="translatePerRun"
+                               min="@MovieWeb.Helpers.SeoJobSettings.TranslatePerRunMin" max="@MovieWeb.Helpers.SeoJobSettings.TranslatePerRunMax" step="1" required value="@js.TranslatePerRun" />
+                        <div class="small text-secondary">Từ 1 đến 200 phim mỗi giờ. Khuyên dùng 200.</div>
+                    </div>
+                    <div class="col-md-4">
+                        <label class="form-label fw-semibold text-body" for="introPerRun">Số phim viết giới thiệu mỗi lượt</label>
+                        <input type="number" class="form-control" id="introPerRun" name="introPerRun"
+                               min="@MovieWeb.Helpers.SeoJobSettings.IntroPerRunMin" max="@MovieWeb.Helpers.SeoJobSettings.IntroPerRunMax" step="1" required value="@js.IntroPerRun" />
+                        <div class="small text-secondary">Từ 1 đến 50 phim mỗi giờ. Khuyên dùng 50.</div>
+                    </div>
+                </div>
+                <div class="mt-3 d-flex flex-wrap align-items-center gap-3">
+                    <button type="submit" class="btn btn-primary" id="btnSaveSeoJobSettings"><i class="bi bi-save me-1"></i>Lưu cấu hình</button>
+                    <span class="small text-secondary">Dừng gấp: tắt cả 3 công tắc rồi bấm Lưu. Mỗi lần lưu đều được ghi vào nhật ký quản trị.</span>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <div class="row g-3 mb-4">
         <div class="col-6 col-md-3">
             <div class="card border-0 shadow-sm bg-warning bg-opacity-10">
                 <div class="card-body">
                     <div class="text-warning-emphasis small fw-semibold">Chờ duyệt (draft)</div>
-                    <div class="fs-3 fw-bold text-dark">@Model.DraftCount.ToString("N0")</div>
+                    <div class="fs-3 fw-bold text-warning">@Model.DraftCount.ToString("N0")</div>
                 </div>
             </div>
         </div>
@@ -94,7 +160,7 @@
             <div class="card border-0 shadow-sm bg-info bg-opacity-10">
                 <div class="card-body">
                     <div class="text-info-emphasis small fw-semibold">Đã dịch mô tả (DescriptionVi)</div>
-                    <div class="fs-3 fw-bold text-dark">@Model.TranslatedCount.ToString("N0")</div>
+                    <div class="fs-3 fw-bold text-info">@Model.TranslatedCount.ToString("N0")</div>
                 </div>
             </div>
         </div>

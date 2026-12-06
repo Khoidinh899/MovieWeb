@@ -17,6 +17,32 @@ public static partial class SeoTextHelper
         "mô hình ngôn ngữ"
     ];
 
+    // Cụm sáo rỗng làm bài viết giống văn mẫu AI: luôn loại.
+    public static readonly string[] ClichePhrases =
+    [
+        "là lựa chọn đáng cân nhắc",
+        "là lựa chọn phù hợp",
+        "là lựa chọn đáng chú ý",
+        "là lựa chọn giải trí",
+        "không thể bỏ lỡ",
+        "hứa hẹn mang đến",
+        "mãn nhãn"
+    ];
+
+    // Từ cường điệu/không kiểm chứng được: chỉ cho phép khi có nguyên văn trong mô tả nguồn.
+    public static readonly string[] UnverifiedHypePhrases =
+    [
+        "đình đám",
+        "gây bão",
+        "bom tấn",
+        "siêu phẩm",
+        "kinh điển",
+        "huyền thoại",
+        "kỷ lục",
+        "vừa chính thức ra mắt",
+        "crush"
+    ];
+
     public static int CountWords(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return 0;
@@ -81,7 +107,8 @@ public static partial class SeoTextHelper
         var unrecognized = new List<string>();
         if (string.IsNullOrWhiteSpace(intro)) return unrecognized;
 
-        var normalizedCorpus = MultiSpaceRegex().Replace(jsonCorpus + " MoonPhim", " ");
+        // "MoonPhim" và "Việt Nam" (vd: "khán giả Việt Nam" khi nói về bản Vietsub/thuyết minh) luôn hợp lệ.
+        var normalizedCorpus = MultiSpaceRegex().Replace(jsonCorpus + " | MoonPhim | Việt Nam", " ");
 
         // Tách thành từng câu theo dấu kết thúc câu / xuống dòng để phân biệt chữ đầu câu.
         var sentences = SentenceSplitRegex().Split(intro);
@@ -180,7 +207,8 @@ public static partial class SeoTextHelper
         ISet<string>? existingOpenings,
         out string cleaned,
         out string reason,
-        out bool isDuplicateOpening)
+        out bool isDuplicateOpening,
+        IReadOnlyCollection<string>? directorNames = null)
     {
         cleaned = string.Empty;
         isDuplicateOpening = false;
@@ -236,6 +264,31 @@ public static partial class SeoTextHelper
         }
 
         var src = sourceDescription ?? string.Empty;
+
+        foreach (var phrase in ClichePhrases)
+        {
+            if (ContainsPhrase(cleaned, phrase))
+            {
+                reason = $"Chứa cụm sáo rỗng: '{phrase}'.";
+                return false;
+            }
+        }
+
+        foreach (var phrase in UnverifiedHypePhrases)
+        {
+            if (ContainsPhrase(cleaned, phrase) && !ContainsPhrase(src, phrase))
+            {
+                reason = $"Chứa từ cường điệu không có trong mô tả nguồn: '{phrase}'.";
+                return false;
+            }
+        }
+
+        if (UsesChapButForDirector(cleaned, directorNames))
+        {
+            reason = "Dùng 'chắp bút' cho đạo diễn.";
+            return false;
+        }
+
         if (cleaned.Contains("imdb", StringComparison.OrdinalIgnoreCase)
             && !src.Contains("imdb", StringComparison.OrdinalIgnoreCase))
         {
@@ -276,6 +329,37 @@ public static partial class SeoTextHelper
 
         reason = string.Empty;
         return true;
+    }
+
+    /// <summary>Cụm từ xuất hiện như từ/cụm từ độc lập (không dính chữ cái hai bên), không phân biệt hoa thường.</summary>
+    public static bool ContainsPhrase(string? text, string phrase)
+    {
+        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(phrase)) return false;
+        var idx = 0;
+        while ((idx = text.IndexOf(phrase, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var leftOk = idx == 0 || !char.IsLetterOrDigit(text[idx - 1]);
+            var end = idx + phrase.Length;
+            var rightOk = end >= text.Length || !char.IsLetterOrDigit(text[end]);
+            if (leftOk && rightOk) return true;
+            idx = end;
+        }
+        return false;
+    }
+
+    /// <summary>"chắp bút" đứng cùng câu với tên một đạo diễn → dùng sai vai trò.</summary>
+    public static bool UsesChapButForDirector(string intro, IReadOnlyCollection<string>? directorNames)
+    {
+        if (directorNames == null || directorNames.Count == 0 || !ContainsPhrase(intro, "chắp bút")) return false;
+        foreach (var sentence in SentenceSplitRegex().Split(intro))
+        {
+            if (!ContainsPhrase(sentence, "chắp bút")) continue;
+            foreach (var name in directorNames)
+            {
+                if (!string.IsNullOrWhiteSpace(name) && ContainsPhrase(sentence, name.Trim())) return true;
+            }
+        }
+        return false;
     }
 
     public static string StripHtml(string? raw)

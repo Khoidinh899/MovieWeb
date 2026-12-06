@@ -340,10 +340,13 @@ namespace MovieWeb.Services
                 "Yêu cầu bắt buộc:\n" +
                 "- Độ dài: 120–220 chữ, chia thành 2–3 đoạn ngắn, giọng giới thiệu phim tự nhiên, giàu thông tin.\n" +
                 "- CHỈ sử dụng các sự thật có trong JSON dữ liệu phim bên dưới. TUYỆT ĐỐI không bịa diễn viên, đạo diễn, giải thưởng, Oscar, doanh thu, điểm IMDb, cái kết phim hay tình tiết không có trong source_description.\n" +
-                "- KHÔNG chép lại câu của source_description (không được trùng chuỗi từ dài). Hãy diễn đạt lại hoàn toàn và bổ sung góc nhìn hữu ích từ dữ liệu có sẵn: phim phù hợp với ai, thể loại và không khí tác phẩm, phim bộ có bao nhiêu tập/trạng thái, có bản Vietsub hay thuyết minh không, cùng điểm nhấn về đạo diễn/diễn viên có trong JSON.\n" +
+                "- KHÔNG chép lại câu của source_description (không được trùng chuỗi từ dài). Hãy diễn đạt lại hoàn toàn và bổ sung góc nhìn hữu ích từ dữ liệu có sẵn: thể loại và không khí tác phẩm, phim bộ có bao nhiêu tập/trạng thái, có bản Vietsub hay thuyết minh không, cùng điểm nhấn về đạo diễn/diễn viên có trong JSON.\n" +
                 "- Không tiết lộ (spoil) phần kết. Không nhồi từ khóa (tên phim xuất hiện tối đa 2 lần).\n" +
                 "- Không viết \"xem phim miễn phí\", không emoji, không thẻ HTML, không URL, không lời kêu gọi kiểu quảng cáo.\n" +
-                "- Đa dạng cách mở đầu câu đầu tiên (tránh lặp mở đầu kiểu \"Được ...\"); dùng đúng vai trò từ JSON (đạo diễn là người dàn dựng/đạo diễn, không suy đoán biên kịch nếu JSON không ghi).\n" +
+                "- Đa dạng cấu trúc bài: KHÔNG mở bài bằng \"Tác phẩm\" hay \"Được\"; KHÔNG kết bài bằng câu kiểu \"phim phù hợp với ai/khán giả nào\". Có thể mở bằng bối cảnh, nhân vật, xung đột chính, đạo diễn hoặc thể loại.\n" +
+                "- Dùng đúng vai trò từ JSON: đạo diễn là người dàn dựng/đạo diễn, KHÔNG dùng \"chắp bút\" cho đạo diễn; không suy đoán biên kịch nếu JSON không ghi.\n" +
+                "- KHÔNG dùng cụm sáo rỗng: \"là lựa chọn đáng cân nhắc\", \"là lựa chọn phù hợp\", \"là lựa chọn đáng chú ý\", \"là lựa chọn giải trí\", \"không thể bỏ lỡ\", \"hứa hẹn mang đến\", \"mãn nhãn\".\n" +
+                "- KHÔNG dùng từ cường điệu hoặc không kiểm chứng được (trừ khi có nguyên văn trong source_description): \"đình đám\", \"gây bão\", \"bom tấn\", \"siêu phẩm\", \"kinh điển\", \"huyền thoại\", \"kỷ lục\", \"vừa chính thức ra mắt\", \"crush\".\n" +
                 "- Chỉ viết hoa đầu câu và đúng các tên riêng có trong JSON; không viết hoa tùy tiện danh từ chung giữa câu." +
                 retryRule + "\n" +
                 "- CHỈ trả về đúng một JSON object hợp lệ dạng {\"intro\": \"...\"}, không bọc markdown hay chữ nào khác ngoài JSON.\n\n" +
