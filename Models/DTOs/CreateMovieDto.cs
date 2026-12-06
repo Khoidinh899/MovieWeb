@@ -125,6 +125,9 @@ namespace MovieWeb.Models.DTOs
         public string? ActorNames { get; set; }
         public string? DirectorNames { get; set; }
         public string? ApiSlug { get; set; }
+        public string? DescriptionVi { get; set; }
+        public string? SeoIntro { get; set; }
+        public string? SeoIntroStatus { get; set; }
     }
 
     public class AdminMovieListDto
