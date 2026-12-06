@@ -130,7 +130,8 @@ namespace MovieWeb.Controllers
             [FromForm] bool autoApproveEnabled,
             [FromForm] int? autoApproveMaxPerDay,
             [FromForm] int? translatePerRun,
-            [FromForm] int? introPerRun)
+            [FromForm] int? introPerRun,
+            [FromForm] string? excludedGenres)
         {
             if (!await IsAdminAsync())
             {
@@ -153,7 +154,11 @@ namespace MovieWeb.Controllers
             var config = HttpContext.RequestServices.GetRequiredService<IConfiguration>();
             var oldSettings = await SeoJobSettings.LoadAsync(_siteSettingsService, config);
             var newSettings = new SeoJobSettings(translateEnabled, introEnabled, autoApproveEnabled,
-                autoApproveMaxPerDay.Value, translatePerRun.Value, introPerRun.Value);
+                autoApproveMaxPerDay.Value, translatePerRun.Value, introPerRun.Value)
+            {
+                // Form cũ không gửi ô này (null) thì giữ danh sách đang có.
+                ExcludedGenres = excludedGenres == null ? oldSettings.ExcludedGenres : SeoJobSettings.ParseGenres(excludedGenres)
+            };
             await newSettings.SaveAsync(_siteSettingsService);
 
             await LogAdminActionAsync("UPDATE_SEO_JOB_SETTINGS",

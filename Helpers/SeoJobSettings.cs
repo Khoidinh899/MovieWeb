@@ -20,6 +20,17 @@ public sealed record SeoJobSettings(
     public const string KeyAutoApproveMaxPerDay = "seo.autoapprove.maxPerDay";
     public const string KeyTranslatePerRun = "seo.translate.perRun";
     public const string KeyIntroPerRun = "seo.intro.perRun";
+    public const string KeyExcludedGenres = "seo.intro.excludedGenres";
+
+    /// <summary>
+    /// Thể loại bị nguồn VSMov gắn tràn lan/sai (thống kê production 06/12/2026: "Phim Nhạc" gắn cho 1.356 phim, phần lớn là
+    /// phim hành động/hình sự như John Wick; "Tình Bạn" 681 phim, phần lớn là phim tình cảm như Titanic). Không đưa vào intro.
+    /// </summary>
+    public static readonly IReadOnlyList<string> DefaultExcludedGenres = ["Phim Nhạc", "Âm Nhạc", "Tình Bạn"];
+    public const int ExcludedGenresMaxCount = 30, ExcludedGenreMaxLength = 100;
+
+    /// <summary>Thể loại không gửi cho Gemini và không được nhắc trong intro (trừ khi mô tả nguồn có).</summary>
+    public IReadOnlyList<string> ExcludedGenres { get; init; } = DefaultExcludedGenres;
 
     public const int MaxPerDayMin = 0, MaxPerDayMax = 200, MaxPerDayRecommended = 50;
     public const int TranslatePerRunMin = 1, TranslatePerRunMax = 200;
@@ -49,7 +60,27 @@ public sealed record SeoJobSettings(
             AutoApproveEnabled: await settings.GetAsync<bool?>(KeyAutoApproveEnabled) ?? d.AutoApproveEnabled,
             AutoApproveMaxPerDay: Math.Clamp(await settings.GetAsync<int?>(KeyAutoApproveMaxPerDay) ?? d.AutoApproveMaxPerDay, MaxPerDayMin, MaxPerDayMax),
             TranslatePerRun: Math.Clamp(await settings.GetAsync<int?>(KeyTranslatePerRun) ?? d.TranslatePerRun, TranslatePerRunMin, TranslatePerRunMax),
-            IntroPerRun: Math.Clamp(await settings.GetAsync<int?>(KeyIntroPerRun) ?? d.IntroPerRun, IntroPerRunMin, IntroPerRunMax));
+            IntroPerRun: Math.Clamp(await settings.GetAsync<int?>(KeyIntroPerRun) ?? d.IntroPerRun, IntroPerRunMin, IntroPerRunMax))
+        {
+            ExcludedGenres = NormalizeGenres(await settings.GetAsync<List<string>>(KeyExcludedGenres)) is { } stored
+                ? stored
+                : DefaultExcludedGenres
+        };
+    }
+
+    /// <summary>Tách chuỗi admin nhập (phân cách bằng dấu phẩy hoặc xuống dòng) thành danh sách thể loại.</summary>
+    public static List<string> ParseGenres(string? input) =>
+        NormalizeGenres((input ?? string.Empty).Split([',', '\n', '\r', ';'], StringSplitOptions.RemoveEmptyEntries)) ?? [];
+
+    private static List<string>? NormalizeGenres(IEnumerable<string>? genres)
+    {
+        if (genres == null) return null;
+        return genres
+            .Select(g => (g ?? string.Empty).Trim())
+            .Where(g => g.Length > 0 && g.Length <= ExcludedGenreMaxLength)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(ExcludedGenresMaxCount)
+            .ToList();
     }
 
     /// <summary>Kiểm giá trị từ form (không tin client). Trả về thông báo lỗi tiếng Việt, hoặc null nếu hợp lệ.</summary>
@@ -72,9 +103,11 @@ public sealed record SeoJobSettings(
         await settings.SetAsync(KeyAutoApproveMaxPerDay, AutoApproveMaxPerDay);
         await settings.SetAsync(KeyTranslatePerRun, TranslatePerRun);
         await settings.SetAsync(KeyIntroPerRun, IntroPerRun);
+        await settings.SetAsync(KeyExcludedGenres, ExcludedGenres.ToList());
     }
 
     public string Describe() =>
         $"dịch={(TranslateEnabled ? "bật" : "tắt")}, viết={(IntroEnabled ? "bật" : "tắt")}, tự duyệt={(AutoApproveEnabled ? "bật" : "tắt")}, " +
-        $"tự duyệt/ngày={AutoApproveMaxPerDay}, dịch/lượt={TranslatePerRun}, viết/lượt={IntroPerRun}";
+        $"tự duyệt/ngày={AutoApproveMaxPerDay}, dịch/lượt={TranslatePerRun}, viết/lượt={IntroPerRun}, " +
+        $"thể loại loại khỏi intro=[{string.Join(", ", ExcludedGenres)}]";
 }

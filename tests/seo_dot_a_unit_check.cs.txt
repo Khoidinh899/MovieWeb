@@ -203,4 +203,54 @@ Assert(SeoTextHelper.ValidateSeoIntro(goodIntro, sourceVi, corpus, null, out _, 
 var dayStart = MovieWeb.Jobs.SeoIntroGenerateJob.VietnamDayStartLocal(DateTime.UtcNow);
 Assert(dayStart <= DateTime.Now && DateTime.Now - dayStart < TimeSpan.FromHours(24), $"VN day start sane: {dayStart}");
 
+// Thể loại không tin cậy (Phim Nhạc / Âm Nhạc / Tình Bạn): bị loại khỏi payload và không được nhắc trong intro
+var excluded = MovieWeb.Helpers.SeoJobSettings.DefaultExcludedGenres;
+var musicIntro = goodIntro.Replace("sắc thái tình cảm sâu lắng", "sắc thái âm nhạc sâu lắng");
+Assert(!SeoTextHelper.ValidateSeoIntro(musicIntro, sourceVi, corpus, null, out _, out var gErr, out _, null, excluded),
+    "Intro mentioning 'âm nhạc' (excluded genre alias) must be rejected");
+Assert(gErr.Contains("thể loại không tin cậy"), $"Excluded genre error message: {gErr}");
+Assert(SeoTextHelper.ValidateSeoIntro(musicIntro, sourceVi + " Cô mê âm nhạc.", corpus, null, out _, out var gOk, out _, null, excluded),
+    $"Excluded genre allowed when the source mentions it, got: {gOk}");
+Assert(SeoTextHelper.ValidateSeoIntro(musicIntro, sourceVi, corpus, null, out _, out _, out _, null, null),
+    "Without an excluded list nothing is judged");
+var friendIntro = goodIntro.Replace("sắc thái tình cảm sâu lắng", "sắc thái tình bạn sâu lắng");
+Equal("tình bạn", SeoTextHelper.FindExcludedGenreMention(friendIntro, sourceVi, excluded), "Tình Bạn mention found");
+Equal<string?>(null, SeoTextHelper.FindExcludedGenreMention(goodIntro, sourceVi, excluded), "Good intro has no excluded mention");
+Equal("Kinh Dị", SeoTextHelper.FindExcludedGenreMention("Phim kinh dị đáng sợ", "", ["Kinh Dị"]), "Custom genre without alias matches its own name");
+Assert(SeoTextHelper.IsExcludedGenre(" phim nhạc ", excluded), "IsExcludedGenre trims and ignores case");
+Assert(!SeoTextHelper.IsExcludedGenre("Chính Kịch", excluded), "Chính Kịch not excluded");
+
+var genreMovie = SampleMovie(null, null, null, sourceVi);
+genreMovie.Categories = [new Category { Name = "Phim Nhạc" }, new Category { Name = "Hành Động" }, new Category { Name = "Tình Bạn" }];
+var (genreJson, _, genreCorpus) = MovieWeb.Jobs.SeoIntroGenerateJob.BuildFactPayload(genreMovie, excluded);
+Assert(!genreJson.Contains("Phim Nhạc") && !genreJson.Contains("Tình Bạn") && genreJson.Contains("Hành Động"),
+    $"Payload must drop excluded genres: {genreJson}");
+Assert(!genreCorpus.Contains("Phim Nhạc"), "Corpus must drop excluded genres");
+var (genreJsonAll, _, _) = MovieWeb.Jobs.SeoIntroGenerateJob.BuildFactPayload(genreMovie);
+Assert(genreJsonAll.Contains("Phim Nhạc"), "Without excluded list payload keeps all genres");
+
+// Danh sách admin nhập
+var parsedGenres = MovieWeb.Helpers.SeoJobSettings.ParseGenres(" Phim Nhạc, tình bạn\nTình Bạn ;; Âm Nhạc ,");
+Equal(3, parsedGenres.Count, "ParseGenres splits, trims and dedupes");
+Equal(0, MovieWeb.Helpers.SeoJobSettings.ParseGenres("  ").Count, "Empty input = empty list");
+Equal(MovieWeb.Jobs.SeoIntroGenerateJob.FilterSignature(["Tình Bạn", "Phim Nhạc"]),
+    MovieWeb.Jobs.SeoIntroGenerateJob.FilterSignature(["phim nhạc", " tình bạn"]), "Filter signature ignores order/case");
+Assert(MovieWeb.Jobs.SeoIntroGenerateJob.FilterSignature(["Phim Nhạc"]) != MovieWeb.Jobs.SeoIntroGenerateJob.FilterSignature(["Phim Nhạc", "Tình Bạn"]),
+    "Filter signature changes when the list changes");
+
+// JSON Gemini lỗi định dạng
+Equal("Đoạn một.\n\nĐoạn hai.", SeoTextHelper.ParseSeoIntroJson("{\"intro\": \"Đoạn một.\n\nĐoạn hai.\"}"), "raw newlines inside string");
+Equal("Có tab giữa", SeoTextHelper.ParseSeoIntroJson("{\"intro\": \"Có\ttab giữa\"}")?.Replace("  ", " "), "raw tab inside string");
+Equal("Bọc fence", SeoTextHelper.ParseSeoIntroJson("```json\n{\n  \"intro\": \"Bọc fence\"\n}\n```"), "json fences + newlines outside strings");
+Equal("Đúng chuẩn\nxuống dòng", SeoTextHelper.ParseSeoIntroJson("{\"intro\":\"Đúng chuẩn\\nxuống dòng\"}"), "valid escaped JSON");
+Equal("Có \"ngoặc\" và \\ gạch", SeoTextHelper.ParseSeoIntroJson("{\"intro\":\"Có \\\"ngoặc\\\" và \\\\ gạch\"}"), "escaped quote and backslash kept");
+Equal("Hoa", SeoTextHelper.ParseSeoIntroJson("{\"Intro\": \"Hoa\"}"), "case-insensitive key");
+Equal<string?>(null, SeoTextHelper.ParseSeoIntroJson("Xin lỗi, tôi không thể."), "no JSON -> null");
+Equal<string?>(null, SeoTextHelper.ParseSeoIntroJson("{\"intro\": \"   \"}"), "blank intro -> null");
+Equal<string?>(null, SeoTextHelper.ParseSeoIntroJson("{\"other\": \"x\"}"), "missing intro -> null");
+var stillBroken = false;
+try { SeoTextHelper.ParseSeoIntroJson("{\"intro\": \"thiếu ngoặc đóng }"); } catch (JsonException) { stillBroken = true; }
+Assert(stillBroken, "Unrecoverable JSON still throws JsonException (caller logs + skips)");
+Equal("{\"a\":\"x\\ny\"}\n", SeoTextHelper.EscapeRawControlCharsInStrings("{\"a\":\"x\ny\"}\n"), "only newlines inside strings are escaped");
+
 Console.WriteLine($"PASS: {checks} SEO Đợt A unit checks succeeded.");

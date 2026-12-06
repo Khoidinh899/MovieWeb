@@ -122,6 +122,16 @@
                                min="@MovieWeb.Helpers.SeoJobSettings.IntroPerRunMin" max="@MovieWeb.Helpers.SeoJobSettings.IntroPerRunMax" step="1" required value="@js.IntroPerRun" />
                         <div class="small text-secondary">Từ 1 đến 50 phim mỗi giờ. Khuyên dùng 50.</div>
                     </div>
+                    <div class="col-12">
+                        <label class="form-label fw-semibold text-body" for="excludedGenres">Thể loại không đưa vào giới thiệu</label>
+                        <input type="text" class="form-control" id="excludedGenres" name="excludedGenres" maxlength="1500"
+                               value="@string.Join(", ", js.ExcludedGenres)" />
+                        <div class="small text-secondary">
+                            Cách nhau bằng dấu phẩy, viết đúng tên thể loại như trên web. Đây là các thể loại nguồn phim gắn sai hàng loạt
+                            (ví dụ "Phim Nhạc" bị gắn cho phim hành động). Job không gửi chúng cho Gemini và tự loại bài có nhắc tới;
+                            khi đổi danh sách, các bài đã tự duyệt được kiểm lại ở lượt chạy kế tiếp.
+                        </div>
+                    </div>
                 </div>
                 <div class="mt-3 d-flex flex-wrap align-items-center gap-3">
                     <button type="submit" class="btn btn-primary" id="btnSaveSeoJobSettings"><i class="bi bi-save me-1"></i>Lưu cấu hình</button>

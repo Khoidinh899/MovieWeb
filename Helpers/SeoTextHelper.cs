@@ -208,7 +208,8 @@ public static partial class SeoTextHelper
         out string cleaned,
         out string reason,
         out bool isDuplicateOpening,
-        IReadOnlyCollection<string>? directorNames = null)
+        IReadOnlyCollection<string>? directorNames = null,
+        IReadOnlyCollection<string>? excludedGenres = null)
     {
         cleaned = string.Empty;
         isDuplicateOpening = false;
@@ -283,6 +284,13 @@ public static partial class SeoTextHelper
             }
         }
 
+        var excludedMention = FindExcludedGenreMention(cleaned, src, excludedGenres);
+        if (excludedMention != null)
+        {
+            reason = $"Nhắc thể loại không tin cậy '{excludedMention}' dù mô tả nguồn không có.";
+            return false;
+        }
+
         if (UsesChapButForDirector(cleaned, directorNames))
         {
             reason = "Dùng 'chắp bút' cho đạo diễn.";
@@ -332,6 +340,106 @@ public static partial class SeoTextHelper
     }
 
     /// <summary>Cụm từ xuất hiện như từ/cụm từ độc lập (không dính chữ cái hai bên), không phân biệt hoa thường.</summary>
+    /// <summary>
+    /// Cách viết khác của thể loại bị loại (intro hay viết "âm nhạc"/"nhạc kịch" thay vì đúng tên "Phim Nhạc").
+    /// Thể loại không có ở đây thì chỉ dò đúng tên.
+    /// </summary>
+    private static readonly Dictionary<string, string[]> ExcludedGenreAliases = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Phim Nhạc"] = ["phim nhạc", "âm nhạc", "nhạc kịch", "phim ca nhạc"],
+        ["Âm Nhạc"] = ["phim nhạc", "âm nhạc", "nhạc kịch", "phim ca nhạc"],
+        ["Tình Bạn"] = ["tình bạn"],
+    };
+
+    /// <summary>
+    /// Trả về cụm từ thể loại bị loại mà intro nhắc tới trong khi mô tả nguồn không có cụm nào của nhóm đó; null nếu không vi phạm.
+    /// </summary>
+    public static string? FindExcludedGenreMention(string? intro, string? sourceDescription, IReadOnlyCollection<string>? excludedGenres)
+    {
+        if (string.IsNullOrWhiteSpace(intro) || excludedGenres == null || excludedGenres.Count == 0) return null;
+        foreach (var genre in excludedGenres)
+        {
+            if (string.IsNullOrWhiteSpace(genre)) continue;
+            var terms = ExcludedGenreAliases.TryGetValue(genre.Trim(), out var aliases) ? aliases : [genre.Trim()];
+            if (terms.Any(t => ContainsPhrase(sourceDescription, t))) continue;
+            var hit = terms.FirstOrDefault(t => ContainsPhrase(intro, t));
+            if (hit != null) return hit;
+        }
+        return null;
+    }
+
+    public static bool IsExcludedGenre(string? genreName, IReadOnlyCollection<string>? excludedGenres) =>
+        !string.IsNullOrWhiteSpace(genreName) && excludedGenres != null
+        && excludedGenres.Any(g => string.Equals(g?.Trim(), genreName.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// Đọc trường "intro" từ phản hồi JSON của Gemini. Chịu được ```json fences và ký tự xuống dòng/tab thô nằm trong chuỗi
+    /// (Gemini đôi khi trả về như vậy, JSON chuẩn không cho phép): parse thẳng trước, lỗi thì làm sạch rồi parse lại một lần.
+    /// </summary>
+    public static string? ParseSeoIntroJson(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var firstBrace = raw.IndexOf('{');
+        var lastBrace = raw.LastIndexOf('}');
+        if (firstBrace < 0 || lastBrace <= firstBrace) return null;
+        var json = raw.Substring(firstBrace, lastBrace - firstBrace + 1);
+
+        string? TryParse(string text)
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(text);
+            if (doc.RootElement.ValueKind != System.Text.Json.JsonValueKind.Object) return null;
+            foreach (var prop in doc.RootElement.EnumerateObject())
+            {
+                if (string.Equals(prop.Name, "intro", StringComparison.OrdinalIgnoreCase)
+                    && prop.Value.ValueKind == System.Text.Json.JsonValueKind.String)
+                {
+                    var value = prop.Value.GetString();
+                    return string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+                }
+            }
+            return null;
+        }
+
+        try
+        {
+            return TryParse(json);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return TryParse(EscapeRawControlCharsInStrings(json));
+        }
+    }
+
+    /// <summary>Thay \n, \r, \t thô nằm TRONG chuỗi JSON bằng dạng escape; ngoài chuỗi giữ nguyên.</summary>
+    public static string EscapeRawControlCharsInStrings(string json)
+    {
+        var sb = new System.Text.StringBuilder(json.Length + 16);
+        var inString = false;
+        var escaped = false;
+        foreach (var c in json)
+        {
+            if (inString)
+            {
+                if (escaped) { sb.Append(c); escaped = false; continue; }
+                switch (c)
+                {
+                    case '\\': sb.Append(c); escaped = true; continue;
+                    case '"': sb.Append(c); inString = false; continue;
+                    case '\n': sb.Append("\\n"); continue;
+                    case '\r': continue;
+                    case '\t': sb.Append(' '); continue;
+                    default:
+                        if (char.IsControl(c)) { sb.Append(' '); continue; }
+                        sb.Append(c);
+                        continue;
+                }
+            }
+            if (c == '"') inString = true;
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
     public static bool ContainsPhrase(string? text, string phrase)
     {
         if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(phrase)) return false;

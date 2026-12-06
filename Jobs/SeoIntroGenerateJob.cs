@@ -147,11 +147,77 @@ public sealed class SeoIntroGenerateJob
             movie.MovieId, movie.Slug, origin, state.UsedToday, state.MaxPerDay);
     }
 
+    /// <summary>Tăng khi bộ lọc intro đổi theo hướng chặt hơn, để job kiểm lại các bài đã tự duyệt một lần.</summary>
+    public const int IntroFilterVersion = 2;
+    public const string KeyFilterSignature = "seo.intro.filterSignature";
+
+    public static string FilterSignature(IReadOnlyCollection<string> excludedGenres) =>
+        $"v{IntroFilterVersion}|" + string.Join(",", excludedGenres
+            .Select(g => g.Trim().ToLowerInvariant())
+            .OrderBy(g => g, StringComparer.Ordinal));
+
+    /// <summary>
+    /// Khi bộ lọc (phiên bản hoặc danh sách thể loại bị loại) khác lần kiểm trước: kiểm lại các intro đang "approved" do
+    /// chính job tự duyệt (có AdminLogs AUTO_APPROVE_SEO_INTRO). Bài không còn đạt → rejected để job viết lại, ghi AdminLogs,
+    /// xóa cache trang phim. Bài admin duyệt tay không bị đụng tới. Không gọi Gemini.
+    /// </summary>
+    public async Task<int> RecheckAutoApprovedAsync(SeoJobSettings settings, CancellationToken cancellationToken)
+    {
+        var signature = FilterSignature(settings.ExcludedGenres);
+        var stored = await _siteSettings.GetAsync<string>(KeyFilterSignature);
+        if (string.Equals(stored, signature, StringComparison.Ordinal)) return 0;
+
+        var adminId = await _context.Users.AsNoTracking()
+            .Where(u => u.RoleId == 1).OrderBy(u => u.Id).Select(u => (int?)u.Id)
+            .FirstOrDefaultAsync(cancellationToken);
+        var logState = new AutoApproveState { Enabled = false, MaxPerDay = 0, SystemAdminId = adminId };
+
+        var autoApprovedIds = await _context.AdminLogs.AsNoTracking()
+            .Where(l => l.Action == AutoApproveAction && l.RecordId != null)
+            .Select(l => l.RecordId!.Value)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+        var ids = await _context.Movies.AsNoTracking()
+            .Where(m => m.SeoIntroStatus == "approved" && autoApprovedIds.Contains(m.MovieId))
+            .Select(m => m.MovieId)
+            .ToListAsync(cancellationToken);
+
+        int rejected = 0;
+        foreach (var id in ids)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var movie = await _context.Movies
+                .Include(m => m.Categories).Include(m => m.Countries).Include(m => m.Directors)
+                .Include(m => m.Actors).Include(m => m.Episodes)
+                .FirstOrDefaultAsync(m => m.MovieId == id, cancellationToken);
+            if (movie == null || movie.SeoIntroStatus != "approved") continue;
+
+            var (_, sourceDescription, corpusText) = BuildFactPayload(movie, settings.ExcludedGenres);
+            var directors = movie.Directors.Select(d => d.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+            var valid = SeoTextHelper.ValidateSeoIntro(movie.SeoIntro, sourceDescription, corpusText, null,
+                out _, out var reason, out _, directors, settings.ExcludedGenres);
+            if (valid) continue;
+
+            movie.SeoIntroStatus = "rejected";
+            movie.SeoIntroUpdatedAt = DateTime.Now;
+            AddSystemLog(logState, AutoRejectAction, movie, "approved", "rejected", $"Kiểm lại bài đã tự duyệt (bộ lọc {signature}): {reason}");
+            await _context.SaveChangesAsync(cancellationToken);
+            _cache.Remove($"movie_detail_{movie.Slug}");
+            rejected++;
+            _logger.LogInformation("[SEO Intro] RECHECK-REJECTED {MovieId} {Slug}: {Reason}", movie.MovieId, movie.Slug, reason);
+        }
+
+        await _siteSettings.SetAsync(KeyFilterSignature, signature);
+        _logger.LogInformation("[SEO Intro] Kiểm lại bài đã tự duyệt theo bộ lọc mới ({Signature}): kiểm {Checked}, đưa về rejected {Rejected}.",
+            signature, ids.Count, rejected);
+        return rejected;
+    }
+
     /// <summary>
     /// Kiểm lại các intro draft (kể cả bản sinh bằng prompt cũ) bằng bộ lọc hiện tại:
     /// đạt → tự duyệt trong hạn mức ngày (hết hạn mức thì giữ draft); không đạt → rejected để job viết lại.
     /// </summary>
-    public async Task<(int Approved, int Rejected, int Kept)> ReviewDraftsAsync(AutoApproveState state, CancellationToken cancellationToken)
+    public async Task<(int Approved, int Rejected, int Kept)> ReviewDraftsAsync(AutoApproveState state, CancellationToken cancellationToken, IReadOnlyCollection<string>? excludedGenres = null)
     {
         if (!state.Enabled) return (0, 0, 0);
 
@@ -171,10 +237,10 @@ public sealed class SeoIntroGenerateJob
                 .FirstOrDefaultAsync(m => m.MovieId == id, cancellationToken);
             if (movie == null || movie.SeoIntroStatus != "draft") continue;
 
-            var (_, sourceDescription, corpusText) = BuildFactPayload(movie);
+            var (_, sourceDescription, corpusText) = BuildFactPayload(movie, excludedGenres);
             var directors = movie.Directors.Select(d => d.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
             var valid = SeoTextHelper.ValidateSeoIntro(movie.SeoIntro, sourceDescription, corpusText, null,
-                out _, out var reason, out _, directors);
+                out _, out var reason, out _, directors, excludedGenres);
 
             if (!valid)
             {
@@ -258,8 +324,10 @@ public sealed class SeoIntroGenerateJob
             // 0. Tự duyệt (sau cờ FeatureFlags:SeoIntroAutoApprove): kiểm lại draft cũ trước khi chọn phim cần viết,
             //    để bản bị từ chối được viết lại ngay trong lượt này.
             var autoState = await LoadAutoApproveStateAsync(settings, cancellationToken);
-            var review = await ReviewDraftsAsync(autoState, cancellationToken);
-            int autoApproved = review.Approved, autoRejected = review.Rejected, keptDraft = review.Kept;
+            var excludedGenres = settings.ExcludedGenres;
+            var recheckRejected = await RecheckAutoApprovedAsync(settings, cancellationToken);
+            var review = await ReviewDraftsAsync(autoState, cancellationToken, excludedGenres);
+            int autoApproved = review.Approved, autoRejected = review.Rejected + recheckRejected, keptDraft = review.Kept;
 
             var prioritySlugs = LoadPrioritySlugs(PriorityTopLimit);
             if (prioritySlugs.Count == 0)
@@ -375,7 +443,7 @@ public sealed class SeoIntroGenerateJob
                     continue;
                 }
 
-                var (factJson, sourceDescription, corpusText) = BuildFactPayload(movie);
+                var (factJson, sourceDescription, corpusText) = BuildFactPayload(movie, excludedGenres);
                 var directorNames = movie.Directors.Select(d => d.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
 
                 try
@@ -385,7 +453,7 @@ public sealed class SeoIntroGenerateJob
 
                     var valid = SeoTextHelper.ValidateSeoIntro(
                         candidate, sourceDescription, corpusText, existingOpenings,
-                        out var cleaned, out var reason, out var isDuplicateOpening, directorNames);
+                        out var cleaned, out var reason, out var isDuplicateOpening, directorNames, excludedGenres);
 
                     if (!valid && isDuplicateOpening)
                     {
@@ -395,7 +463,7 @@ public sealed class SeoIntroGenerateJob
                         candidate = await _geminiService.GenerateMovieSeoIntroAsync(factJson, dupOpening, cancellationToken);
                         valid = SeoTextHelper.ValidateSeoIntro(
                             candidate, sourceDescription, corpusText, existingOpenings,
-                            out cleaned, out reason, out _, directorNames);
+                            out cleaned, out reason, out _, directorNames, excludedGenres);
                     }
 
                     if (!valid)
@@ -458,7 +526,7 @@ public sealed class SeoIntroGenerateJob
         }
     }
 
-    public static (string FactJson, string SourceDescription, string CorpusText) BuildFactPayload(Movie movie)
+    public static (string FactJson, string SourceDescription, string CorpusText) BuildFactPayload(Movie movie, IReadOnlyCollection<string>? excludedGenres = null)
     {
         var sourceDescription = !string.IsNullOrWhiteSpace(movie.DescriptionVi)
             ? SeoTextHelper.StripHtml(movie.DescriptionVi)
@@ -499,7 +567,10 @@ public sealed class SeoIntroGenerateJob
         };
 
         var countries = movie.Countries.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
-        var genres = movie.Categories.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
+        // Bỏ thể loại không tin cậy (nguồn gắn tràn lan) để Gemini không đưa vào intro.
+        var genres = movie.Categories.Select(c => c.Name)
+            .Where(n => !string.IsNullOrWhiteSpace(n) && !SeoTextHelper.IsExcludedGenre(n, excludedGenres))
+            .ToList();
         var directors = movie.Directors.Select(d => d.Name).Where(n => !string.IsNullOrWhiteSpace(n)).ToList();
         var actors = movie.Actors.Select(a => a.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Take(6).ToList();
 

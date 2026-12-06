@@ -345,6 +345,8 @@ namespace MovieWeb.Services
                 "- Không viết \"xem phim miễn phí\", không emoji, không thẻ HTML, không URL, không lời kêu gọi kiểu quảng cáo.\n" +
                 "- Đa dạng cấu trúc bài: KHÔNG mở bài bằng \"Tác phẩm\" hay \"Được\"; KHÔNG kết bài bằng câu kiểu \"phim phù hợp với ai/khán giả nào\". Có thể mở bằng bối cảnh, nhân vật, xung đột chính, đạo diễn hoặc thể loại.\n" +
                 "- Dùng đúng vai trò từ JSON: đạo diễn là người dàn dựng/đạo diễn, KHÔNG dùng \"chắp bút\" cho đạo diễn; không suy đoán biên kịch nếu JSON không ghi.\n" +
+                "- Chỉ nêu thể loại có trong mảng genres; không tự thêm thể loại khác.\n" +
+                "- Trả về JSON trên MỘT dòng: xuống đoạn trong intro viết bằng \\n, không xuống dòng thật bên trong chuỗi.\n" +
                 "- KHÔNG dùng cụm sáo rỗng: \"là lựa chọn đáng cân nhắc\", \"là lựa chọn phù hợp\", \"là lựa chọn đáng chú ý\", \"là lựa chọn giải trí\", \"không thể bỏ lỡ\", \"hứa hẹn mang đến\", \"mãn nhãn\".\n" +
                 "- KHÔNG dùng từ cường điệu hoặc không kiểm chứng được (trừ khi có nguyên văn trong source_description): \"đình đám\", \"gây bão\", \"bom tấn\", \"siêu phẩm\", \"kinh điển\", \"huyền thoại\", \"kỷ lục\", \"vừa chính thức ra mắt\", \"crush\".\n" +
                 "- Chỉ viết hoa đầu câu và đúng các tên riêng có trong JSON; không viết hoa tùy tiện danh từ chung giữa câu." +
@@ -356,33 +358,21 @@ namespace MovieWeb.Services
             var raw = await GenerateRawTextAsync(prompt, temperature: 0.55, cancellationToken);
             if (string.IsNullOrWhiteSpace(raw)) return null;
 
-            var firstBrace = raw.IndexOf('{');
-            var lastBrace = raw.LastIndexOf('}');
-            if (firstBrace < 0 || lastBrace <= firstBrace)
-            {
-                _logger.LogWarning("Gemini SEO intro không trả về JSON hợp lệ.");
-                return null;
-            }
-
-            var cleanJson = raw.Substring(firstBrace, lastBrace - firstBrace + 1);
+            // Chịu được ```json fences và xuống dòng thô trong chuỗi (Gemini hay trả về như vậy).
             try
             {
-                var parsed = JsonSerializer.Deserialize<GeminiSeoIntroPayload>(cleanJson, new JsonSerializerOptions
+                var intro = MovieWeb.Helpers.SeoTextHelper.ParseSeoIntroJson(raw);
+                if (intro == null)
                 {
-                    PropertyNameCaseInsensitive = true
-                });
-                return string.IsNullOrWhiteSpace(parsed?.Intro) ? null : parsed.Intro.Trim();
+                    _logger.LogWarning("Gemini SEO intro không trả về JSON hợp lệ.");
+                }
+                return intro;
             }
             catch (JsonException ex)
             {
-                _logger.LogWarning(ex, "Không parse được JSON intro từ Gemini.");
+                _logger.LogWarning("Không parse được JSON intro từ Gemini kể cả sau khi làm sạch: {Message}", ex.Message);
                 return null;
             }
-        }
-
-        private sealed class GeminiSeoIntroPayload
-        {
-            public string? Intro { get; set; }
         }
 
         protected async Task<string?> GenerateRawTextAsync(string prompt, double temperature, CancellationToken cancellationToken)
