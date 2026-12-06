@@ -742,6 +742,9 @@ namespace MovieWeb.Migrations
                     b.Property<string>("Description")
                         .HasColumnType("text");
 
+                    b.Property<string>("DescriptionVi")
+                        .HasColumnType("text");
+
                     b.Property<string>("EpisodeCurrent")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
@@ -801,6 +804,16 @@ namespace MovieWeb.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(0);
+
+                    b.Property<string>("SeoIntro")
+                        .HasColumnType("text");
+
+                    b.Property<string>("SeoIntroStatus")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime?>("SeoIntroUpdatedAt")
+                        .HasColumnType("timestamp without time zone");
 
                     b.Property<string>("Slug")
                         .IsRequired()

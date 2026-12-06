@@ -30,6 +30,10 @@ public partial class Movie
     public string? TrailerUrl { get; set; }
     public string? Trailer { get; set; } // 8/10/2026
     public string? Description { get; set; } // 8/10/2026
+    public string? DescriptionVi { get; set; }
+    public string? SeoIntro { get; set; }
+    public string? SeoIntroStatus { get; set; }
+    public DateTime? SeoIntroUpdatedAt { get; set; }
     public string? Time { get; set; }
 
     public string? EpisodeCurrent { get; set; }
