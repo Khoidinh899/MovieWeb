@@ -11,9 +11,9 @@ public static partial class SeoTextHelper
     [
         "là một ai",
         "tôi là ai",
-        "với tư cách là một",
+        "với tư cách là một ai",
+        "với tư cách là một trợ lý",
         "as an ai",
-        "trí tuệ nhân tạo",
         "mô hình ngôn ngữ"
     ];
 
