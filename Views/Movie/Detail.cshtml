@@ -38,12 +38,12 @@
     // ===== ✅ BẮT ĐẦU KHỐI CHUẨN BỊ BIẾN SEO =====
     // ==========================================================
 
-    // 1. Chuẩn bị Mô tả (Description)
-    ViewData["SeoTitle"] = SeoMetadata.MovieTitle(Model.Name, Model.OriginalName, Model.Year, Model.Language);
-    if (selectedEpisodeName is not null)
-        ViewData["SeoTitle"] = $"{Model.Name} - Tập {selectedEpisodeName} | {Model.Language} | MoonPhim";
-    var seoDescription = SeoMetadata.Description(Model.Description, Model.Content,
-        $"Thông tin phim {Model.Name}{(Model.Year.HasValue ? $" ({Model.Year})" : "")}, tên gốc {Model.OriginalName ?? Model.Name}. Xem nội dung và danh sách tập trên MoonPhim.");
+    // 1. Chuẩn bị Title & Mô tả (Description) dùng chung với V2
+    ViewData["SeoTitle"] = SeoMetadata.MovieTitle(Model.Name, Model.OriginalName, Model.Year, Model.Language, selectedEpisodeName);
+    ViewData["Title"] = ViewData["SeoTitle"];
+    var seoDescription = MovieSeoContentBuilder.MetaDescription(Model);
+    var approvedIntroParagraphs = seo?.ApprovedIntroParagraphs ?? MovieSeoContentBuilder.ApprovedIntroParagraphs(Model);
+    var hasDescriptionVi = !string.IsNullOrWhiteSpace(Model.DescriptionVi);
 
     // 2. Chuẩn bị Ảnh (Image)
     var seoImage = (Model.PosterUrl?.StartsWith("http") == true
@@ -227,7 +227,21 @@
     *@
 
     
-    @if (!string.IsNullOrWhiteSpace(seo?.Intro))
+    @if (approvedIntroParagraphs.Count > 0)
+    {
+        <div class="seo-spintax-container container" style="margin-top: 15px; margin-bottom: 20px;">
+            <div class="seo-spintax-box" data-seo-intro="approved" style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-left: 4px solid #e50914; border-radius: 8px; padding: 14px 18px; font-size: 0.95rem; line-height: 1.6; color: #ccc;">
+                <h2 style="font-size: 1rem; font-weight: 600; color: #fff; margin: 0 0 8px; display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-circle-play" style="color: #e50914;" aria-hidden="true"></i> Giới thiệu phim @Model.Name
+                </h2>
+                @for (var i = 0; i < approvedIntroParagraphs.Count; i++)
+                {
+                    <p style="margin: @(i == approvedIntroParagraphs.Count - 1 ? "0" : "0 0 8px");">@approvedIntroParagraphs[i]</p>
+                }
+            </div>
+        </div>
+    }
+    else if (!string.IsNullOrWhiteSpace(seo?.Intro))
     {
         <div class="seo-spintax-container container" style="margin-top: 15px; margin-bottom: 20px;">
             <div class="seo-spintax-box" style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-left: 4px solid #e50914; border-radius: 8px; padding: 14px 18px; font-size: 0.95rem; line-height: 1.6; color: #ccc;">
@@ -338,11 +352,25 @@
             else { <span>Đang cập nhật</span> }
         </div>
 
-        @if (!string.IsNullOrEmpty(Model.Description))
+        @if (hasDescriptionVi)
+        {
+            <div class="meta-item movie-description">
+                <strong>Nội dung phim:</strong>
+                <p>@Model.DescriptionVi</p>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(Model.Description))
         {
             <div class="meta-item movie-description">
                 <strong>Nội dung phim:</strong>
                 <p>@Html.Raw(Model.Description)</p>
+            </div>
+        }
+        else if (!string.IsNullOrEmpty(Model.Content))
+        {
+            <div class="meta-item movie-description">
+                <strong>Nội dung phim:</strong>
+                <p>@Html.Raw(Model.Content)</p>
             </div>
         }
     </section>

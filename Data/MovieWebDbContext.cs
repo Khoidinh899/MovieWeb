@@ -401,6 +401,10 @@ public partial class MovieWebDbContext : IdentityDbContext<User, Role, int,
 
             entity.Property(e => e.ApiId).HasMaxLength(50);
             entity.Property(e => e.Content).HasColumnType("text");
+            entity.Property(e => e.DescriptionVi).HasColumnType("text");
+            entity.Property(e => e.SeoIntro).HasColumnType("text");
+            entity.Property(e => e.SeoIntroStatus).HasMaxLength(16);
+            entity.Property(e => e.SeoIntroUpdatedAt).HasColumnType("timestamp without time zone");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("now()");
             entity.Property(e => e.EpisodeCurrent).HasMaxLength(50);
             entity.Property(e => e.EpisodeTotal).HasMaxLength(50);

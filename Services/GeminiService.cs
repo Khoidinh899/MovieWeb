@@ -1,7 +1,10 @@
 using System;
+using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -15,6 +18,8 @@ namespace MovieWeb.Services
     {
         Task<GeminiResponse> AnalyzeMovieRequestAsync(string userMessage, string conversationHistory = "", string mode = "by_name");
         Task<GeminiRecommendationResponse> AnalyzeRecommendationRequestAsync(string userMessage, string conversationHistory = "");
+        Task<string?> TranslateMovieDescriptionAsync(string name, string? originalName, string text, CancellationToken cancellationToken = default);
+        Task<string?> GenerateMovieSeoIntroAsync(string movieFactJson, string? avoidOpening = null, CancellationToken cancellationToken = default);
     }
 
     public class GeminiService : IGeminiService
@@ -301,6 +306,137 @@ namespace MovieWeb.Services
                     AiMessage = $"Lỗi hệ thống AI: {ex.Message} 😵"
                 };
             }
+        }
+
+        // ===== SEO ĐỢT A: DỊCH MÔ TẢ PHIM SANG TIẾNG VIỆT =====
+        public async Task<string?> TranslateMovieDescriptionAsync(string name, string? originalName, string text, CancellationToken cancellationToken = default)
+        {
+            var titleContext = string.IsNullOrWhiteSpace(originalName) || originalName.Equals(name, StringComparison.OrdinalIgnoreCase)
+                ? $"\"{name}\""
+                : $"\"{name}\" (tên gốc: \"{originalName}\")";
+
+            var prompt =
+                $"Hãy dịch đoạn mô tả phim sau sang tiếng Việt tự nhiên, mạch lạc.\n" +
+                $"Phim tham chiếu: {titleContext}.\n" +
+                $"Yêu cầu bắt buộc:\n" +
+                $"- Dịch trung thực ý gốc, giữ nguyên tên riêng khi phù hợp.\n" +
+                $"- KHÔNG thêm thông tin mới, KHÔNG suy đoán hay bịa tình tiết.\n" +
+                $"- Không viết quảng cáo, không nhắc MoonPhim, không dùng emoji, không thẻ HTML, không markdown.\n" +
+                $"- Chỉ trả về đúng văn bản thuần đã dịch, không lời mở đầu hay giải thích.\n\n" +
+                $"Đoạn mô tả gốc:\n{text}";
+
+            return await GenerateRawTextAsync(prompt, temperature: 0.2, cancellationToken);
+        }
+
+        // ===== SEO ĐỢT A: VIẾT ĐOẠN GIỚI THIỆU RIÊNG CHO PHIM ƯU TIÊN =====
+        public async Task<string?> GenerateMovieSeoIntroAsync(string movieFactJson, string? avoidOpening = null, CancellationToken cancellationToken = default)
+        {
+            var retryRule = string.IsNullOrWhiteSpace(avoidOpening)
+                ? string.Empty
+                : $"\n- ĐẶC BIỆT: Không được mở đầu giống hoặc gần giống cụm \"{avoidOpening}\". Hãy chọn một cách mở đầu hoàn toàn khác.";
+
+            var prompt =
+                "Bạn là biên tập viên điện ảnh viết đoạn giới thiệu phim tiếng Việt cho trang chi tiết phim.\n" +
+                "Yêu cầu bắt buộc:\n" +
+                "- Độ dài: 120–220 chữ, chia thành 2–3 đoạn ngắn, giọng giới thiệu phim tự nhiên, giàu thông tin.\n" +
+                "- CHỈ sử dụng các sự thật có trong JSON dữ liệu phim bên dưới. TUYỆT ĐỐI không bịa diễn viên, đạo diễn, giải thưởng, Oscar, doanh thu, điểm IMDb, cái kết phim hay tình tiết không có trong source_description.\n" +
+                "- KHÔNG chép lại câu của source_description (không được trùng chuỗi từ dài). Hãy diễn đạt lại hoàn toàn và bổ sung góc nhìn hữu ích từ dữ liệu có sẵn: phim phù hợp với ai, thể loại và không khí tác phẩm, phim bộ có bao nhiêu tập/trạng thái, có bản Vietsub hay thuyết minh không, cùng điểm nhấn về đạo diễn/diễn viên có trong JSON.\n" +
+                "- Không tiết lộ (spoil) phần kết. Không nhồi từ khóa (tên phim xuất hiện tối đa 2 lần).\n" +
+                "- Không viết \"xem phim miễn phí\", không emoji, không thẻ HTML, không URL, không lời kêu gọi kiểu quảng cáo.\n" +
+                "- Đa dạng cách mở đầu câu đầu tiên (tránh lặp mở đầu kiểu \"Được ...\"); dùng đúng vai trò từ JSON (đạo diễn là người dàn dựng/đạo diễn, không suy đoán biên kịch nếu JSON không ghi).\n" +
+                "- Chỉ viết hoa đầu câu và đúng các tên riêng có trong JSON; không viết hoa tùy tiện danh từ chung giữa câu." +
+                retryRule + "\n" +
+                "- CHỈ trả về đúng một JSON object hợp lệ dạng {\"intro\": \"...\"}, không bọc markdown hay chữ nào khác ngoài JSON.\n\n" +
+                "Dữ liệu phim (JSON):\n" +
+                movieFactJson;
+
+            var raw = await GenerateRawTextAsync(prompt, temperature: 0.55, cancellationToken);
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+
+            var firstBrace = raw.IndexOf('{');
+            var lastBrace = raw.LastIndexOf('}');
+            if (firstBrace < 0 || lastBrace <= firstBrace)
+            {
+                _logger.LogWarning("Gemini SEO intro không trả về JSON hợp lệ.");
+                return null;
+            }
+
+            var cleanJson = raw.Substring(firstBrace, lastBrace - firstBrace + 1);
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<GeminiSeoIntroPayload>(cleanJson, new JsonSerializerOptions
+                {
+                    PropertyNameCaseInsensitive = true
+                });
+                return string.IsNullOrWhiteSpace(parsed?.Intro) ? null : parsed.Intro.Trim();
+            }
+            catch (JsonException ex)
+            {
+                _logger.LogWarning(ex, "Không parse được JSON intro từ Gemini.");
+                return null;
+            }
+        }
+
+        private sealed class GeminiSeoIntroPayload
+        {
+            public string? Intro { get; set; }
+        }
+
+        protected async Task<string?> GenerateRawTextAsync(string prompt, double temperature, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(_apiKey))
+            {
+                throw new InvalidOperationException("GEMINI_API_KEY chưa được cấu hình.");
+            }
+
+            var requestBody = new
+            {
+                contents = new[]
+                {
+                    new { parts = new[] { new { text = prompt } } }
+                },
+                generationConfig = new
+                {
+                    temperature = temperature
+                },
+                safetySettings = new[]
+                {
+                    new { category = "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold = "BLOCK_NONE" },
+                    new { category = "HARM_CATEGORY_HATE_SPEECH", threshold = "BLOCK_NONE" },
+                    new { category = "HARM_CATEGORY_HARASSMENT", threshold = "BLOCK_NONE" },
+                    new { category = "HARM_CATEGORY_DANGEROUS_CONTENT", threshold = "BLOCK_NONE" }
+                }
+            };
+
+            var endpoint = $"/v1/models/{_model}:generateContent?key={_apiKey}";
+            using var content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json");
+            using var response = await _httpClient.PostAsync(endpoint, content, cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var statusCode = response.StatusCode;
+                _logger.LogWarning("Gemini SEO API returned HTTP {StatusCode}", (int)statusCode);
+                if (statusCode == HttpStatusCode.TooManyRequests || (int)statusCode >= 500)
+                {
+                    throw new HttpRequestException($"Gemini API transient error HTTP {(int)statusCode}", null, statusCode);
+                }
+                return null;
+            }
+
+            var jsonResponse = await response.Content.ReadAsStringAsync(cancellationToken);
+            var geminiResult = JsonSerializer.Deserialize<GeminiApiResponse>(jsonResponse, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+
+            var parts = geminiResult?.Candidates?.FirstOrDefault()?.Content?.Parts;
+            if (parts == null || parts.Count == 0)
+            {
+                return null;
+            }
+
+            var combined = string.Join("\n", parts.Select(p => p.Text).Where(t => !string.IsNullOrWhiteSpace(t))).Trim();
+            return string.IsNullOrWhiteSpace(combined) ? null : combined;
         }
     }
 

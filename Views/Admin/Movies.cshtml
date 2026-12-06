@@ -191,6 +191,9 @@
                             <i class="bi bi-cloud-download me-1"></i>Đồng bộ VSMov
                         </button>
                     </form>
+                    <a href="@Url.Action("SeoContent", "Admin")" class="btn btn-outline-info btn-sm">
+                        <i class="bi bi-file-earmark-text me-1"></i>Nội dung SEO
+                    </a>
                 <button type="button" class="btn btn-primary" onclick="openCreateModal()">
                     <i class="bi bi-plus-circle me-2"></i>Thêm Phim Mới
                 </button>
@@ -568,6 +571,49 @@
                             <label class="form-label">Đạo diễn (ngăn cách bởi dấu phẩy)</label>
                             <input type="text" class="form-control" id="directorNames" name="DirectorNames" placeholder="Đạo diễn 1">
                         </div>
+
+                        <!-- Nội dung SEO riêng (chỉ thêm) -->
+                        <div class="col-12" id="seoContentBlock" style="display: none;">
+                            <div class="card border-info">
+                                <div class="card-header bg-light d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                    <div>
+                                        <strong><i class="bi bi-stars text-primary me-1"></i>Nội dung SEO riêng</strong>
+                                        <span id="seoIntroStatusBadge" class="badge bg-secondary ms-2">Chưa có</span>
+                                        <small id="seoIntroUpdatedAtText" class="text-muted ms-2"></small>
+                                    </div>
+                                    <div class="btn-group btn-group-sm">
+                                        <button type="button" class="btn btn-success" id="btnApproveSeoIntro" onclick="quickSetSeoStatus('approved')">
+                                            <i class="bi bi-check-lg me-1"></i>Duyệt
+                                        </button>
+                                        <button type="button" class="btn btn-outline-danger" id="btnRejectSeoIntro" onclick="quickSetSeoStatus('rejected')">
+                                            <i class="bi bi-x-lg me-1"></i>Từ chối
+                                        </button>
+                                    </div>
+                                </div>
+                                <div class="card-body">
+                                    <input type="hidden" id="seoIntroStatus" name="SeoIntroStatus" value="" />
+                                    <div class="row g-3">
+                                        <div class="col-md-6">
+                                            <label class="form-label fw-semibold">Mô tả nguồn (để so sánh)</label>
+                                            <textarea class="form-control bg-light" id="seoSourceDescriptionPreview" rows="5" readonly></textarea>
+                                        </div>
+                                        <div class="col-md-6">
+                                            <label class="form-label fw-semibold" for="descriptionVi">Bản dịch tiếng Việt (DescriptionVi)</label>
+                                            <textarea class="form-control" id="descriptionVi" name="DescriptionVi" rows="5" placeholder="Bản dịch tiếng Việt khi mô tả nguồn là tiếng Anh..."></textarea>
+                                        </div>
+                                        <div class="col-12">
+                                            <div class="d-flex justify-content-between align-items-center">
+                                                <label class="form-label fw-semibold mb-1" for="seoIntro">Đoạn giới thiệu riêng của MoonPhim (SeoIntro)</label>
+                                                <small class="text-muted" id="seoIntroWordCount">0 chữ</small>
+                                            </div>
+                                            <textarea class="form-control" id="seoIntro" name="SeoIntro" rows="5" oninput="updateSeoWordCount()" placeholder="120–220 chữ, chỉ hiện trên trang công khai khi đã Duyệt..."></textarea>
+                                            <small class="text-muted">Bản <code>draft</code> hoặc <code>rejected</code> không hiện ra trang công khai; chỉ bản <code>approved</code> mới hiển thị.</small>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
                         <!-- Checkbox options -->
                         <div class="col-12">
                             <div class="form-check form-switch d-inline-block me-4">
@@ -701,6 +747,13 @@
             document.getElementById('modalTitle').textContent = 'Thêm phim mới';
             document.getElementById('submitButtonText').textContent = 'Tạo phim';
             document.getElementById('isActive').checked = true;
+            document.getElementById('seoContentBlock').style.display = 'none';
+            document.getElementById('descriptionVi').value = '';
+            document.getElementById('seoIntro').value = '';
+            document.getElementById('seoIntroStatus').value = '';
+            document.getElementById('seoSourceDescriptionPreview').value = '';
+            updateSeoStatusUi('');
+            updateSeoWordCount();
 
             // ==== THAY ĐỔI 4: GỌI HÀM TOGGLE KHI MỞ MODAL ====
             toggleFieldsByType(document.getElementById('type').value); // 'single'
@@ -750,6 +803,16 @@
                     document.getElementById('apiSlug').value = data.apiSlug || ''; // Cần trả về data.apiSlug
                     toggleFieldsByType(data.type || 'single');
                     // ==== KẾT THÚC THAY ĐỔI 5 ====
+
+                    // Khối Nội dung SEO riêng
+                    document.getElementById('seoContentBlock').style.display = 'block';
+                    document.getElementById('seoSourceDescriptionPreview').value = data.sourceDescriptionPlain || data.description || '';
+                    document.getElementById('descriptionVi').value = data.descriptionVi || '';
+                    document.getElementById('seoIntro').value = data.seoIntro || '';
+                    document.getElementById('seoIntroStatus').value = data.seoIntroStatus || '';
+                    document.getElementById('seoIntroUpdatedAtText').textContent = data.seoIntroUpdatedAt ? `Cập nhật: ${data.seoIntroUpdatedAt}` : '';
+                    updateSeoStatusUi(data.seoIntroStatus || '');
+                    updateSeoWordCount();
 
                     movieModal.show();
                 } else {
@@ -924,6 +987,68 @@
             } catch (error) {
                 console.error('Error toggling banner:', error);
                 showAlert('danger', 'Có lỗi xảy ra khi thay đổi trạng thái banner');
+            }
+        }
+
+        function updateSeoWordCount() {
+            const text = (document.getElementById('seoIntro')?.value || '').trim();
+            const count = text ? text.split(/\s+/).length : 0;
+            const el = document.getElementById('seoIntroWordCount');
+            if (el) el.textContent = `${count} chữ`;
+        }
+
+        function updateSeoStatusUi(status) {
+            const badge = document.getElementById('seoIntroStatusBadge');
+            if (!badge) return;
+            const s = (status || '').toLowerCase();
+            if (s === 'approved') {
+                badge.className = 'badge bg-success ms-2';
+                badge.textContent = 'Đã duyệt (approved)';
+            } else if (s === 'rejected') {
+                badge.className = 'badge bg-danger ms-2';
+                badge.textContent = 'Từ chối (rejected)';
+            } else if (s === 'draft') {
+                badge.className = 'badge bg-warning text-dark ms-2';
+                badge.textContent = 'Bản nháp (draft)';
+            } else {
+                badge.className = 'badge bg-secondary ms-2';
+                badge.textContent = 'Chưa có';
+            }
+        }
+
+        async function quickSetSeoStatus(targetStatus) {
+            const movieId = document.getElementById('movieId').value;
+            if (!movieId) return;
+            const seoIntro = document.getElementById('seoIntro').value;
+            const descriptionVi = document.getElementById('descriptionVi').value;
+            if (targetStatus === 'approved' && !seoIntro.trim()) {
+                showAlert('danger', 'Không thể duyệt khi ô SeoIntro đang trống.');
+                return;
+            }
+            const token = document.querySelector('#movieForm input[name="__RequestVerificationToken"]')?.value || '';
+            const formData = new FormData();
+            formData.append('__RequestVerificationToken', token);
+            formData.append('movieId', movieId);
+            formData.append('descriptionVi', descriptionVi);
+            formData.append('seoIntro', seoIntro);
+            formData.append('status', targetStatus);
+            formData.append('updateTexts', 'true');
+
+            try {
+                const res = await fetch('/Admin/UpdateSeoContent', { method: 'POST', body: formData });
+                const result = await res.json();
+                if (result.success) {
+                    document.getElementById('seoIntroStatus').value = result.status || '';
+                    document.getElementById('seoIntroUpdatedAtText').textContent = result.updatedAt ? `Cập nhật: ${result.updatedAt}` : '';
+                    updateSeoStatusUi(result.status || '');
+                    updateSeoWordCount();
+                    showAlert('success', result.message);
+                } else {
+                    showAlert('danger', result.message || 'Không thể cập nhật trạng thái SEO');
+                }
+            } catch (err) {
+                console.error(err);
+                showAlert('danger', 'Có lỗi xảy ra khi cập nhật trạng thái SEO');
             }
         }
 

@@ -1,0 +1,166 @@
+using System.Text.Json;
+using MovieWeb.Helpers;
+using MovieWeb.Models.Entities;
+
+var checks = 0;
+void Assert(bool condition, string message)
+{
+    checks++;
+    if (!condition) throw new Exception($"ASSERT FAILED (#{checks}): {message}");
+}
+void Equal<T>(T expected, T actual, string label)
+{
+    checks++;
+    if (!Equals(expected, actual)) throw new Exception($"ASSERT FAILED (#{checks}) [{label}]: expected '{expected}', got '{actual}'");
+}
+
+// 1. SeoMetadata.MovieTitle (S2-1)
+Equal("Phim Titanic (1997) Vietsub | MoonPhim",
+    SeoMetadata.MovieTitle("Titanic", "Titanic", 1997, "Vietsub"), "basic title");
+Equal("Phim Titanic (1997) Vietsub Thuyết Minh | MoonPhim",
+    SeoMetadata.MovieTitle("Titanic", "Titanic", 1997, "Vietsub + Thuyết Minh"), "dub title");
+Equal("Phim Ám Ảnh (2024) Vietsub | MoonPhim",
+    SeoMetadata.MovieTitle("Ám Ảnh", "Haunting Original Name Should Not Appear", 2024, "Vietsub"), "no original name in title");
+Equal("Phim Điện Ảnh Doraemon (2025) Vietsub | MoonPhim",
+    SeoMetadata.MovieTitle("Phim Điện Ảnh Doraemon", null, 2025, "Vietsub"), "no double Phim prefix");
+Equal("Phim Titanic (1997) – Tập 1 Vietsub | MoonPhim",
+    SeoMetadata.MovieTitle("Titanic", "Titanic", 1997, "Vietsub", "1"), "episode title");
+Equal("Phim Titanic (1997) – Tập 12 Vietsub | MoonPhim",
+    SeoMetadata.MovieTitle("Titanic", "Titanic", 1997, "Vietsub", "Tập 12"), "episode title strips duplicate Tập");
+
+var longTitle = SeoMetadata.MovieTitle("Chúa Tể Của Những Chiếc Nhẫn: Hiệp Hội Nhẫn Thần Bản Mở Rộng Đặc Biệt", "LOTR", 2001, "Vietsub + Thuyết Minh");
+Assert(longTitle.Length <= 65, $"Long title must be <= 65 chars, got {longTitle.Length}: {longTitle}");
+Assert(longTitle.EndsWith(" Vietsub | MoonPhim"), $"Long title must keep Vietsub | MoonPhim: {longTitle}");
+Assert(longTitle.Contains("…"), $"Very long title must truncate with ellipsis: {longTitle}");
+
+var longEpTitle = SeoMetadata.MovieTitle("Chúa Tể Của Những Chiếc Nhẫn: Hiệp Hội Nhẫn Thần", "LOTR", 2001, "Vietsub + Thuyết Minh", "12");
+Assert(longEpTitle.Length <= 65, $"Long episode title must be <= 65 chars, got {longEpTitle.Length}: {longEpTitle}");
+Assert(longEpTitle.Contains("– Tập 12"), $"Episode title must preserve episode number: {longEpTitle}");
+
+// 2. SeoMetadata.MovieDescription & priority order (approved SeoIntro > DescriptionVi > Description > Content)
+Movie SampleMovie(string? seoIntro, string? status, string? descVi, string? desc, string? content = null) => new()
+{
+    MovieId = 1,
+    Slug = "titanic",
+    Name = "Titanic",
+    OriginalName = "Titanic",
+    Year = 1997,
+    Type = "single",
+    Quality = "HD",
+    Language = "Vietsub",
+    SeoIntro = seoIntro,
+    SeoIntroStatus = status,
+    DescriptionVi = descVi,
+    Description = desc,
+    Content = content,
+    Countries = [new Country { Name = "Mỹ" }],
+    Categories = [new Category { Name = "Tình Cảm" }, new Category { Name = "Chính Kịch" }]
+};
+
+var approvedMovie = SampleMovie(
+    "Đoạn giới thiệu riêng đã duyệt kể về hành trình vượt đại dương đầy cảm xúc trên con tàu huyền thoại cùng những lựa chọn định mệnh của hai tâm hồn trẻ.",
+    "approved",
+    "Bản dịch tiếng Việt từ mô tả nguồn.",
+    "A seventeen-year-old aristocrat falls in love with a kind but poor artist aboard the luxurious Titanic.");
+var approvedDesc = MovieSeoContentBuilder.MetaDescription(approvedMovie);
+Assert(approvedDesc.Contains("Đoạn giới thiệu riêng đã duyệt"), $"Approved SeoIntro must take priority: {approvedDesc}");
+Assert(approvedDesc.StartsWith("Xem phim Titanic (1997): "), $"Should prepend prefix when room: {approvedDesc}");
+Assert(approvedDesc.Length is >= 100 and <= 160, $"Meta desc length must be 100..160, got {approvedDesc.Length}: {approvedDesc}");
+Equal(1, MovieSeoContentBuilder.ApprovedIntroParagraphs(approvedMovie).Count, "approved paragraphs visible");
+
+var draftMovie = SampleMovie(
+    "Đoạn giới thiệu bản nháp KHÔNG được phép hiển thị công khai trên trang chi tiết phim.",
+    "draft",
+    "Bản dịch tiếng Việt mượt mà mô tả cuộc gặp gỡ định mệnh giữa cô gái quý tộc trẻ tuổi và chàng họa sĩ nghèo trên chuyến hải trình vượt Đại Tây Dương.",
+    "English description text here.");
+var draftDesc = MovieSeoContentBuilder.MetaDescription(draftMovie);
+Assert(!draftDesc.Contains("bản nháp"), $"Draft SeoIntro must NEVER appear in meta description: {draftDesc}");
+Assert(draftDesc.Contains("Bản dịch tiếng Việt mượt mà"), $"Draft must fall back to DescriptionVi: {draftDesc}");
+Equal(0, MovieSeoContentBuilder.ApprovedIntroParagraphs(draftMovie).Count, "draft paragraphs hidden");
+
+var rejectedMovie = SampleMovie("Bản bị từ chối.", "rejected", null,
+    "Bộ phim khắc họa hành trình sinh tồn và câu chuyện tình lãng mạn vượt mọi rào cản giai cấp giữa biển khơi lạnh giá năm 1912 đầy bi tráng.");
+var rejectedDesc = MovieSeoContentBuilder.MetaDescription(rejectedMovie);
+Assert(!rejectedDesc.Contains("từ chối"), $"Rejected SeoIntro must NEVER appear: {rejectedDesc}");
+Assert(rejectedDesc.Contains("hành trình sinh tồn"), $"Rejected must fall back to Vietnamese Description: {rejectedDesc}");
+Equal(0, MovieSeoContentBuilder.ApprovedIntroParagraphs(rejectedMovie).Count, "rejected paragraphs hidden");
+
+var englishOnlyMovie = SampleMovie(null, null, null,
+    "A seventeen-year-old aristocrat falls in love with a kind but poor artist aboard the luxurious, ill-fated R.M.S. Titanic.");
+var englishFallbackDesc = MovieSeoContentBuilder.MetaDescription(englishOnlyMovie);
+Assert(SeoTextHelper.HasVietnameseAccents(englishFallbackDesc), $"Untranslated English movie must still get Vietnamese meta description: {englishFallbackDesc}");
+Assert(englishFallbackDesc.Length is >= 100 and <= 160, $"Fallback desc length must be 100..160, got {englishFallbackDesc.Length}: {englishFallbackDesc}");
+
+// 3. JSON-LD uses same description priority
+var schemaJson = SeoSchemaHelper.BuildMovieOrSeriesSchema(approvedMovie, "https://moonphim.me/phim/titanic");
+using (var doc = JsonDocument.Parse(schemaJson))
+{
+    Equal(approvedDesc, doc.RootElement.GetProperty("description").GetString(), "JSON-LD description matches meta description");
+}
+
+// 4. SeoTextHelper: NeedsTranslation & ValidateTranslation
+Assert(SeoTextHelper.NeedsTranslation("A detective investigates a mysterious disappearance in London.", null), "English needs translation");
+Assert(!SeoTextHelper.NeedsTranslation("Một thám tử điều tra vụ mất tích bí ẩn giữa lòng thủ đô nước Anh.", null), "Vietnamese does not need translation");
+Assert(!SeoTextHelper.NeedsTranslation("", null), "Empty does not need translation");
+
+var srcEn = "A young artist and a wealthy woman fall in love aboard a famous ocean liner during its maiden voyage across the Atlantic.";
+Assert(SeoTextHelper.ValidateTranslation(srcEn,
+    "Một họa sĩ trẻ và cô gái xuất thân giàu có phải lòng nhau trên chuyến hải trình đầu tiên của con tàu nổi tiếng vượt Đại Tây Dương.",
+    out _, out _), "Valid translation passes");
+Assert(!SeoTextHelper.ValidateTranslation(srcEn, "A young artist falls in love on a ship.", out _, out _), "Untranslated English fails");
+Assert(!SeoTextHelper.ValidateTranslation(srcEn, "Phim hay.", out _, out _), "Too short translation fails");
+Assert(!SeoTextHelper.ValidateTranslation(srcEn,
+    "Một họa sĩ trẻ yêu cô gái trên tàu tại MoonPhim và truy cập https://example.com để xem thêm chi tiết hấp dẫn.",
+    out _, out _), "URL / MoonPhim mention fails");
+Assert(!SeoTextHelper.ValidateTranslation(srcEn,
+    "Là một AI, tôi dịch đoạn này thành câu chuyện tình yêu lãng mạn trên chuyến hải trình đầu tiên vượt Đại Tây Dương.",
+    out _, out _), "AI boilerplate fails");
+
+// 5. SeoTextHelper: ValidateSeoIntro
+var sourceVi = "Cô gái quý tộc trẻ tuổi gặp chàng họa sĩ nghèo trên chuyến hải trình đầu tiên vượt Đại Tây Dương đầy sóng gió và hiểm nguy bất ngờ giữa đại dương lạnh giá.";
+var corpus = "Titanic | James Cameron | Leonardo DiCaprio | Kate Winslet | Mỹ | Tình Cảm | Chính Kịch | Vietsub | HD | " + sourceVi;
+var goodIntro =
+    "Tác phẩm kinh điển ra mắt năm 1997 của điện ảnh Mỹ đưa khán giả trở về không gian sang trọng nhưng đầy phân cách giai cấp trên biển khơi. " +
+    "Dưới bàn tay dàn dựng của đạo diễn James Cameron, câu chuyện kết hợp hài hòa giữa sắc thái tình cảm sâu lắng và nhịp điệu chính kịch căng thẳng, " +
+    "tạo nên bầu không khí vừa lãng mạn vừa hồi hộp xuyên suốt thời lượng phim lẻ.\n\n" +
+    "Sức hút lớn của bộ phim đến từ màn tung hứng giàu cảm xúc giữa Leonardo DiCaprio và Kate Winslet khi hóa thân thành hai con người thuộc hai thế giới hoàn toàn đối lập. " +
+    "Những xung đột gia đình, khát khao tự do cùng biến cố bất ngờ giữa đại dương được triển khai chặt chẽ mà không cần tiết lộ đoạn kết.\n\n" +
+    "Phim đặc biệt phù hợp với khán giả yêu thích thể loại tâm lý lãng mạn có bối cảnh lịch sử hoành tráng và chiều sâu nhân vật rõ nét. " +
+    "Hiện tác phẩm có bản Vietsub chuẩn HD giúp người xem thưởng thức trọn vẹn từng khung hình cảm xúc.";
+
+var openings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+Assert(SeoTextHelper.ValidateSeoIntro(goodIntro, sourceVi, corpus, openings, out var cleanedIntro, out var goodErr, out var dup),
+    $"Valid intro should pass, got error: {goodErr}");
+Assert(!dup, "First intro must not be duplicate opening");
+
+// Duplicate opening (8 first words)
+openings.Add(SeoTextHelper.OpeningSignature(cleanedIntro, 8));
+Assert(!SeoTextHelper.ValidateSeoIntro(goodIntro, sourceVi, corpus, openings, out _, out _, out var dup2) && dup2,
+    "Duplicate 8-word opening must be flagged");
+
+// Unrecognized capitalized entity (hallucinated person)
+var hallucinatedIntro = goodIntro.Replace("James Cameron", "Christopher Nolan");
+Assert(!SeoTextHelper.ValidateSeoIntro(hallucinatedIntro, sourceVi, corpus, null, out _, out var hallErr, out _),
+    "Hallucinated director name must be rejected");
+Assert(hallErr.Contains("Christopher Nolan"), $"Error must name unrecognized entity: {hallErr}");
+
+// Banned IMDb / Oscar when not in source
+var imdbIntro = goodIntro.Replace("chất lượng", "điểm IMDb cao").Replace("chuẩn HD", "đạt giải Oscar");
+Assert(!SeoTextHelper.ValidateSeoIntro(imdbIntro, sourceVi, corpus, null, out _, out _, out _),
+    "IMDb/Oscar not in source must be rejected");
+
+// 12-word consecutive copy from source
+var copiedIntro = goodIntro + " Cô gái quý tộc trẻ tuổi gặp chàng họa sĩ nghèo trên chuyến hải trình đầu tiên vượt Đại Tây Dương.";
+Assert(!SeoTextHelper.ValidateSeoIntro(copiedIntro, sourceVi, corpus, null, out _, out var copyErr, out _),
+    "12-word consecutive overlap with source must be rejected");
+Assert(copyErr.Contains("12 từ"), $"Copy error must mention 12-word overlap: {copyErr}");
+
+// Adjacent valid JSON entities (e.g. country + title: "Âu Mỹ Ám Ảnh") must NOT false-reject
+var adjacentEntities = SeoTextHelper.FindUnrecognizedCapitalizedPhrases("Tác phẩm điện ảnh Âu Mỹ Ám Ảnh mang không khí hồi hộp.", "Ám Ảnh | Âu Mỹ | Kinh Dị");
+Equal(0, adjacentEntities.Count, "adjacent valid JSON entities allowed");
+
+// Word count bounds
+Assert(!SeoTextHelper.ValidateSeoIntro("Đoạn giới thiệu quá ngắn chỉ có vài chục chữ tiếng Việt.", sourceVi, corpus, null, out _, out _, out _),
+    "Too short intro (<100 words) must be rejected");
+
+Console.WriteLine($"PASS: {checks} SEO Đợt A unit checks succeeded.");

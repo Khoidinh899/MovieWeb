@@ -155,6 +155,7 @@ public sealed class MovieSyncService(
         movie.ApiId = detail.Id.ToString();
         movie.Name = detail.Name;
         movie.OriginalName = detail.OriginName;
+        // Never overwrite MoonPhim-owned SEO columns (DescriptionVi, SeoIntro, SeoIntroStatus, SeoIntroUpdatedAt).
         movie.Description = detail.Content;
         movie.Type = detail.Type;
         movie.Status = detail.Status;

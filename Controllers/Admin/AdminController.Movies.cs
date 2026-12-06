@@ -190,7 +190,12 @@ namespace MovieWeb.Controllers
                         countryNames = string.Join(", ", movie.Countries.Select(c => c.Name)),
                         actorNames = string.Join(",", movie.Actors.Select(a => a.Name)),
                         directorNames = string.Join(",", movie.Directors.Select(d => d.Name)),
-                        apiSlug = movie.ApiId
+                        apiSlug = movie.ApiId,
+                        descriptionVi = movie.DescriptionVi,
+                        seoIntro = movie.SeoIntro,
+                        seoIntroStatus = movie.SeoIntroStatus,
+                        seoIntroUpdatedAt = movie.SeoIntroUpdatedAt?.ToString("dd/MM/yyyy HH:mm"),
+                        sourceDescriptionPlain = SeoTextHelper.GetSourceDescription(movie.Description, movie.Content)
                     }
                 });
             }
@@ -556,6 +561,23 @@ namespace MovieWeb.Controllers
                 movie.IsActive = model.IsActive;
                 movie.UpdatedAt = DateTime.Now;
 
+                // Nội dung SEO riêng (chỉ cập nhật khi form có thay đổi hoặc nhập mới)
+                var newDescriptionVi = string.IsNullOrWhiteSpace(model.DescriptionVi) ? null : model.DescriptionVi.Trim();
+                var newSeoIntro = string.IsNullOrWhiteSpace(model.SeoIntro) ? null : SeoTextHelper.NormalizeIntroParagraphs(model.SeoIntro);
+                var requestedSeoStatus = NormalizeSeoStatus(model.SeoIntroStatus);
+                var nextSeoStatus = newSeoIntro == null ? null : (requestedSeoStatus ?? movie.SeoIntroStatus ?? "draft");
+                var seoChanged = !string.Equals(movie.DescriptionVi, newDescriptionVi, StringComparison.Ordinal)
+                    || !string.Equals(movie.SeoIntro, newSeoIntro, StringComparison.Ordinal)
+                    || !string.Equals(movie.SeoIntroStatus, nextSeoStatus, StringComparison.Ordinal);
+
+                movie.DescriptionVi = newDescriptionVi;
+                movie.SeoIntro = newSeoIntro;
+                movie.SeoIntroStatus = nextSeoStatus;
+                if (seoChanged)
+                {
+                    movie.SeoIntroUpdatedAt = DateTime.Now;
+                }
+
                 // ==== LOGIC XỬ LÝ APISLUG KHI UPDATE ====
                 if (model.Type == "series" && !string.IsNullOrWhiteSpace(model.ApiSlug))
                 {
@@ -705,6 +727,10 @@ namespace MovieWeb.Controllers
                     _cache.Remove(key);
 
                 await LogAdminActionAsync("UPDATE_MOVIE", $"Updated movie: {movie.Name}", movie.MovieId.ToString());
+                if (seoChanged)
+                {
+                    await LogAdminActionAsync("UPDATE_MOVIE_SEO", $"Updated SEO content for {movie.Name} (status: {movie.SeoIntroStatus ?? "none"})", movie.MovieId.ToString());
+                }
                 _logger.LogInformation("Admin updated movie: {MovieName}", movie.Name);
 
                 return Json(new { success = true, message = successMessage }); // 👈 Dùng successMessage

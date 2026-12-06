@@ -1,0 +1,369 @@
+@model MovieWeb.Models.ViewModels.AdminSeoContentViewModel
+@{
+    Layout = "~/Views/Shared/_AdminLayout.cshtml";
+    ViewData["Title"] = "Quản Lý Nội Dung SEO Phim";
+}
+
+<div class="container-fluid py-4">
+    <div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-3">
+        <div>
+            <nav aria-label="breadcrumb">
+                <ol class="breadcrumb mb-1">
+                    <li class="breadcrumb-item"><a href="@Url.Action("Dashboard", "Admin")" class="text-decoration-none">Dashboard</a></li>
+                    <li class="breadcrumb-item"><a href="@Url.Action("Movies", "Admin")" class="text-decoration-none">Quản lý phim</a></li>
+                    <li class="breadcrumb-item active" aria-current="page">Nội dung SEO</li>
+                </ol>
+            </nav>
+            <h2 class="mb-0 fw-bold">
+                <i class="bi bi-file-earmark-text text-success me-2"></i> Quản Lý &amp; Duyệt Nội Dung SEO Phim
+            </h2>
+            <small class="text-muted">
+                Job nền tự động (<code>FeatureFlags:SeoContentJobs</code>):
+                @if (Model.SeoContentJobsEnabled)
+                {
+                    <span class="badge bg-success">Đang bật</span>
+                }
+                else
+                {
+                    <span class="badge bg-secondary">Đang tắt (nút bấm tay bên phải vẫn chạy được)</span>
+                }
+            </small>
+        </div>
+
+        <div class="d-flex flex-wrap gap-2">
+            <form method="post" asp-action="TriggerSeoTranslateJob" asp-controller="Admin" class="m-0">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnStatus" value="@Model.SelectedStatus" />
+                <button type="submit" class="btn btn-outline-primary"
+                        onclick="return confirm('Đưa job dịch mô tả tiếng Anh sang tiếng Việt (tối đa 200 phim) vào hàng đợi Hangfire ngay bây giờ?');">
+                    <i class="bi bi-translate me-1"></i> Chạy job dịch ngay
+                </button>
+            </form>
+            <form method="post" asp-action="TriggerSeoIntroJob" asp-controller="Admin" class="m-0">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="returnStatus" value="@Model.SelectedStatus" />
+                <button type="submit" class="btn btn-success"
+                        onclick="return confirm('Đưa job viết giới thiệu riêng cho 500 phim ưu tiên (tối đa 50 phim/lượt, lưu dạng draft) vào hàng đợi Hangfire ngay bây giờ?');">
+                    <i class="bi bi-stars me-1"></i> Chạy job viết giới thiệu ngay
+                </button>
+            </form>
+        </div>
+    </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show shadow-sm border-0 mb-3" role="alert">
+            <i class="bi bi-check-circle-fill me-2"></i> @TempData["SuccessMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show shadow-sm border-0 mb-3" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-2"></i> @TempData["ErrorMessage"]
+            <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+        </div>
+    }
+
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm bg-warning bg-opacity-10">
+                <div class="card-body">
+                    <div class="text-warning-emphasis small fw-semibold">Chờ duyệt (draft)</div>
+                    <div class="fs-3 fw-bold text-dark">@Model.DraftCount.ToString("N0")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm bg-success bg-opacity-10">
+                <div class="card-body">
+                    <div class="text-success small fw-semibold">Đã duyệt (approved)</div>
+                    <div class="fs-3 fw-bold text-success">@Model.ApprovedCount.ToString("N0")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm bg-danger bg-opacity-10">
+                <div class="card-body">
+                    <div class="text-danger small fw-semibold">Từ chối (rejected)</div>
+                    <div class="fs-3 fw-bold text-danger">@Model.RejectedCount.ToString("N0")</div>
+                </div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm bg-info bg-opacity-10">
+                <div class="card-body">
+                    <div class="text-info-emphasis small fw-semibold">Đã dịch mô tả (DescriptionVi)</div>
+                    <div class="fs-3 fw-bold text-dark">@Model.TranslatedCount.ToString("N0")</div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body">
+            <div class="row g-3 align-items-center">
+                <div class="col-lg-6">
+                    <div class="btn-group" role="group">
+                        <a href="@Url.Action("SeoContent", "Admin", new { status = "draft", search = Model.Search })"
+                           class="btn @(Model.SelectedStatus == "draft" ? "btn-warning" : "btn-outline-warning")">
+                            Chờ duyệt (@Model.DraftCount)
+                        </a>
+                        <a href="@Url.Action("SeoContent", "Admin", new { status = "approved", search = Model.Search })"
+                           class="btn @(Model.SelectedStatus == "approved" ? "btn-success" : "btn-outline-success")">
+                            Đã duyệt (@Model.ApprovedCount)
+                        </a>
+                        <a href="@Url.Action("SeoContent", "Admin", new { status = "rejected", search = Model.Search })"
+                           class="btn @(Model.SelectedStatus == "rejected" ? "btn-danger" : "btn-outline-danger")">
+                            Từ chối (@Model.RejectedCount)
+                        </a>
+                        <a href="@Url.Action("SeoContent", "Admin", new { status = "all", search = Model.Search })"
+                           class="btn @(Model.SelectedStatus == "all" ? "btn-dark" : "btn-outline-secondary")">
+                            Tất cả (@(Model.DraftCount + Model.ApprovedCount + Model.RejectedCount))
+                        </a>
+                    </div>
+                </div>
+                <div class="col-lg-6">
+                    <form method="get" asp-action="SeoContent" asp-controller="Admin" class="d-flex gap-2">
+                        <input type="hidden" name="status" value="@Model.SelectedStatus" />
+                        <input type="text" name="search" value="@Model.Search" class="form-control" placeholder="Tìm theo tên phim hoặc slug..." />
+                        <button type="submit" class="btn btn-primary"><i class="bi bi-search"></i></button>
+                    </form>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <form id="bulkSeoForm" method="post" asp-action="BulkUpdateSeoStatus" asp-controller="Admin">
+        @Html.AntiForgeryToken()
+        <input type="hidden" name="returnStatus" value="@Model.SelectedStatus" />
+        <input type="hidden" name="targetStatus" id="bulkTargetStatus" value="approved" />
+
+        <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+            <div class="form-check">
+                <input class="form-check-input" type="checkbox" id="selectAllSeoMovies" />
+                <label class="form-check-label fw-semibold" for="selectAllSeoMovies">
+                    Chọn tất cả trên trang này (<span id="selectedSeoCount">0</span> đã chọn)
+                </label>
+            </div>
+            <div class="d-flex gap-2">
+                <button type="button" class="btn btn-success btn-sm" onclick="openBulkConfirm('approved')">
+                    <i class="bi bi-check2-all me-1"></i> Duyệt hàng loạt
+                </button>
+                <button type="button" class="btn btn-outline-danger btn-sm" onclick="openBulkConfirm('rejected')">
+                    <i class="bi bi-x-circle me-1"></i> Từ chối hàng loạt
+                </button>
+            </div>
+        </div>
+
+        @if (!Model.Items.Any())
+        {
+            <div class="card border-0 shadow-sm">
+                <div class="card-body text-center py-5 text-muted">
+                    <i class="bi bi-inbox fs-1 d-block mb-2"></i>
+                    Chưa có phim nào có nội dung giới thiệu SEO trong bộ lọc này.
+                </div>
+            </div>
+        }
+        else
+        {
+            @foreach (var item in Model.Items)
+            {
+                var badgeClass = item.SeoIntroStatus switch
+                {
+                    "approved" => "bg-success",
+                    "rejected" => "bg-danger",
+                    _ => "bg-warning text-dark"
+                };
+                <div class="card border-0 shadow-sm mb-3" id="seo-card-@item.MovieId">
+                    <div class="card-header bg-white d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <div class="d-flex align-items-center gap-2">
+                            <input class="form-check-input seo-movie-checkbox" type="checkbox" name="movieIds" value="@item.MovieId" onchange="updateSelectedCount()" />
+                            <a href="/phim/@item.Slug" target="_blank" rel="noopener" class="fw-bold text-decoration-none">
+                                @item.Name @(item.Year.HasValue ? $"({item.Year})" : "")
+                            </a>
+                            @if (!string.IsNullOrWhiteSpace(item.OriginalName))
+                            {
+                                <small class="text-muted">(@item.OriginalName)</small>
+                            }
+                            <span class="badge @badgeClass" id="badge-@item.MovieId">@item.SeoIntroStatus</span>
+                            <small class="text-muted" id="words-@item.MovieId">@item.WordCount chữ</small>
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            <small class="text-muted" id="updated-@item.MovieId">
+                                @(item.SeoIntroUpdatedAt?.ToString("dd/MM/yyyy HH:mm") ?? "")
+                            </small>
+                            <button type="button" class="btn btn-sm btn-outline-primary" onclick="saveSeoRow(@item.MovieId, '')">
+                                <i class="bi bi-save me-1"></i>Lưu
+                            </button>
+                            <button type="button" class="btn btn-sm btn-success" onclick="saveSeoRow(@item.MovieId, 'approved')">
+                                <i class="bi bi-check-lg me-1"></i>Duyệt
+                            </button>
+                            <button type="button" class="btn btn-sm btn-outline-danger" onclick="saveSeoRow(@item.MovieId, 'rejected')">
+                                <i class="bi bi-x-lg me-1"></i>Từ chối
+                            </button>
+                        </div>
+                    </div>
+                    <div class="card-body">
+                        <div class="row g-3">
+                            <div class="col-lg-5">
+                                <label class="form-label small fw-semibold text-muted mb-1">Mô tả nguồn (so sánh)</label>
+                                <div class="p-2 bg-light border rounded small mb-2" style="max-height: 150px; overflow-y: auto; white-space: pre-wrap;">@(string.IsNullOrWhiteSpace(item.SourceDescription) ? "(Trống)" : item.SourceDescription)</div>
+                                <label class="form-label small fw-semibold text-muted mb-1" for="descVi-@item.MovieId">Bản dịch tiếng Việt (DescriptionVi)</label>
+                                <textarea class="form-control form-control-sm" id="descVi-@item.MovieId" rows="3" placeholder="Chưa có bản dịch riêng...">@item.DescriptionVi</textarea>
+                            </div>
+                            <div class="col-lg-7">
+                                <label class="form-label small fw-semibold text-primary mb-1" for="intro-@item.MovieId">Đoạn giới thiệu riêng của MoonPhim (SeoIntro)</label>
+                                <textarea class="form-control" id="intro-@item.MovieId" rows="8" oninput="updateRowWordCount(@item.MovieId)">@item.SeoIntro</textarea>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        }
+    </form>
+
+    @if (Model.TotalPages > 1)
+    {
+        <nav class="mt-4 d-flex justify-content-center">
+            <ul class="pagination">
+                <li class="page-item @(Model.CurrentPage <= 1 ? "disabled" : "")">
+                    <a class="page-link" href="@Url.Action("SeoContent", "Admin", new { status = Model.SelectedStatus, search = Model.Search, page = Model.CurrentPage - 1 })">Trước</a>
+                </li>
+                @for (int p = 1; p <= Model.TotalPages; p++)
+                {
+                    if (p == 1 || p == Model.TotalPages || (p >= Model.CurrentPage - 2 && p <= Model.CurrentPage + 2))
+                    {
+                        <li class="page-item @(p == Model.CurrentPage ? "active" : "")">
+                            <a class="page-link" href="@Url.Action("SeoContent", "Admin", new { status = Model.SelectedStatus, search = Model.Search, page = p })">@p</a>
+                        </li>
+                    }
+                    else if (p == Model.CurrentPage - 3 || p == Model.CurrentPage + 3)
+                    {
+                        <li class="page-item disabled"><span class="page-link">…</span></li>
+                    }
+                }
+                <li class="page-item @(Model.CurrentPage >= Model.TotalPages ? "disabled" : "")">
+                    <a class="page-link" href="@Url.Action("SeoContent", "Admin", new { status = Model.SelectedStatus, search = Model.Search, page = Model.CurrentPage + 1 })">Sau</a>
+                </li>
+            </ul>
+        </nav>
+    }
+</div>
+
+<!-- Modal xác nhận duyệt/từ chối hàng loạt -->
+<div class="modal fade" id="bulkConfirmModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h5 class="modal-title" id="bulkConfirmTitle">Xác nhận cập nhật hàng loạt</h5>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body" id="bulkConfirmBody"></div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Hủy</button>
+                <button type="button" class="btn btn-primary" id="bulkConfirmSubmitBtn" onclick="document.getElementById('bulkSeoForm').submit();">Xác nhận</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        let bulkConfirmModal;
+        document.addEventListener('DOMContentLoaded', () => {
+            bulkConfirmModal = new bootstrap.Modal(document.getElementById('bulkConfirmModal'));
+            document.getElementById('selectAllSeoMovies')?.addEventListener('change', function () {
+                document.querySelectorAll('.seo-movie-checkbox').forEach(cb => { cb.checked = this.checked; });
+                updateSelectedCount();
+            });
+        });
+
+        function updateSelectedCount() {
+            const count = document.querySelectorAll('.seo-movie-checkbox:checked').length;
+            const el = document.getElementById('selectedSeoCount');
+            if (el) el.textContent = count;
+        }
+
+        function updateRowWordCount(movieId) {
+            const txt = (document.getElementById(`intro-${movieId}`)?.value || '').trim();
+            const count = txt ? txt.split(/\s+/).length : 0;
+            const el = document.getElementById(`words-${movieId}`);
+            if (el) el.textContent = `${count} chữ`;
+        }
+
+        function openBulkConfirm(targetStatus) {
+            const count = document.querySelectorAll('.seo-movie-checkbox:checked').length;
+            if (count === 0) {
+                showSeoToast('danger', 'Vui lòng chọn ít nhất một phim.');
+                return;
+            }
+            document.getElementById('bulkTargetStatus').value = targetStatus;
+            const isApprove = targetStatus === 'approved';
+            document.getElementById('bulkConfirmTitle').textContent = isApprove ? 'Xác nhận duyệt hàng loạt' : 'Xác nhận từ chối hàng loạt';
+            document.getElementById('bulkConfirmBody').textContent = isApprove
+                ? `Bạn có chắc muốn DUYỆT và hiển thị công khai nội dung SEO cho ${count} phim đã chọn?`
+                : `Bạn có chắc muốn TỪ CHỐI nội dung SEO của ${count} phim đã chọn?`;
+            const btn = document.getElementById('bulkConfirmSubmitBtn');
+            btn.className = isApprove ? 'btn btn-success' : 'btn btn-danger';
+            btn.textContent = isApprove ? `Duyệt ${count} phim` : `Từ chối ${count} phim`;
+            bulkConfirmModal.show();
+        }
+
+        async function saveSeoRow(movieId, targetStatus) {
+            const token = document.querySelector('#bulkSeoForm input[name="__RequestVerificationToken"]')?.value
+                || document.getElementById('RequestVerificationToken')?.value || '';
+            const intro = document.getElementById(`intro-${movieId}`)?.value || '';
+            const descVi = document.getElementById(`descVi-${movieId}`)?.value || '';
+
+            const formData = new FormData();
+            formData.append('__RequestVerificationToken', token);
+            formData.append('movieId', movieId);
+            formData.append('descriptionVi', descVi);
+            formData.append('seoIntro', intro);
+            formData.append('status', targetStatus);
+            formData.append('updateTexts', 'true');
+
+            try {
+                const res = await fetch('/Admin/UpdateSeoContent', { method: 'POST', body: formData });
+                const result = await res.json();
+                if (result.success) {
+                    const badge = document.getElementById(`badge-${movieId}`);
+                    if (badge) {
+                        badge.textContent = result.status || 'draft';
+                        badge.className = result.status === 'approved'
+                            ? 'badge bg-success'
+                            : result.status === 'rejected'
+                                ? 'badge bg-danger'
+                                : 'badge bg-warning text-dark';
+                    }
+                    const updated = document.getElementById(`updated-${movieId}`);
+                    if (updated && result.updatedAt) updated.textContent = result.updatedAt;
+                    const words = document.getElementById(`words-${movieId}`);
+                    if (words && typeof result.wordCount === 'number') words.textContent = `${result.wordCount} chữ`;
+                    showSeoToast('success', result.message);
+                } else {
+                    showSeoToast('danger', result.message || 'Không thể lưu nội dung SEO.');
+                }
+            } catch (err) {
+                console.error(err);
+                showSeoToast('danger', 'Có lỗi xảy ra khi lưu nội dung SEO.');
+            }
+        }
+
+        function showSeoToast(type, message) {
+            const div = document.createElement('div');
+            div.className = `alert alert-${type} alert-dismissible fade show position-fixed top-0 start-50 translate-middle-x mt-3 shadow`;
+            div.style.zIndex = '9999';
+            div.style.minWidth = '320px';
+            div.textContent = message;
+            const closeBtn = document.createElement('button');
+            closeBtn.type = 'button';
+            closeBtn.className = 'btn-close';
+            closeBtn.setAttribute('data-bs-dismiss', 'alert');
+            div.appendChild(closeBtn);
+            document.body.appendChild(div);
+            setTimeout(() => div.remove(), 4500);
+        }
+    </script>
+}

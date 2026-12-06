@@ -46,6 +46,9 @@
     <Content Include="AIPrompts\**">
       <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
     </Content>
+    <Content Include="App_Data\seo\**">
+      <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
+    </Content>
     
     <PackageReference Include="WebPush" Version="1.0.12" />
   </ItemGroup>
