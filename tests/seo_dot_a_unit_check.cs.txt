@@ -155,6 +155,10 @@ Assert(!SeoTextHelper.ValidateSeoIntro(copiedIntro, sourceVi, corpus, null, out 
     "12-word consecutive overlap with source must be rejected");
 Assert(copyErr.Contains("12 từ"), $"Copy error must mention 12-word overlap: {copyErr}");
 
+// Adjacent valid JSON entities (e.g. country + title: "Âu Mỹ Ám Ảnh") must NOT false-reject
+var adjacentEntities = SeoTextHelper.FindUnrecognizedCapitalizedPhrases("Tác phẩm điện ảnh Âu Mỹ Ám Ảnh mang không khí hồi hộp.", "Ám Ảnh | Âu Mỹ | Kinh Dị");
+Equal(0, adjacentEntities.Count, "adjacent valid JSON entities allowed");
+
 // Word count bounds
 Assert(!SeoTextHelper.ValidateSeoIntro("Đoạn giới thiệu quá ngắn chỉ có vài chục chữ tiếng Việt.", sourceVi, corpus, null, out _, out _, out _),
     "Too short intro (<100 words) must be rejected");

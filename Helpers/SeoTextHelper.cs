@@ -100,19 +100,9 @@ public static partial class SeoTextHelper
 
                 void FlushRun()
                 {
-                    if (run.Count >= 2)
+                    if (run.Count >= 2 && !IsCapitalizedRunRecognized(run, runStartsSentence, normalizedCorpus))
                     {
-                        var full = string.Join(" ", run);
-                        var recognized = normalizedCorpus.Contains(full, StringComparison.OrdinalIgnoreCase);
-                        if (!recognized && runStartsSentence)
-                        {
-                            var withoutFirst = string.Join(" ", run.Skip(1));
-                            recognized = normalizedCorpus.Contains(withoutFirst, StringComparison.OrdinalIgnoreCase);
-                        }
-                        if (!recognized)
-                        {
-                            unrecognized.Add(full);
-                        }
+                        unrecognized.Add(string.Join(" ", run));
                     }
                     run.Clear();
                     runStartsSentence = false;
@@ -140,6 +130,47 @@ public static partial class SeoTextHelper
         }
 
         return unrecognized;
+    }
+
+    private static bool IsCapitalizedRunRecognized(List<string> run, bool runStartsSentence, string normalizedCorpus)
+    {
+        var n = run.Count;
+        var full = string.Join(" ", run);
+        if (normalizedCorpus.Contains(full, StringComparison.OrdinalIgnoreCase)) return true;
+
+        // Cho phép tách cụm thành các thực thể hợp lệ đứng cạnh nhau trong JSON (vd: "Âu Mỹ" + "Ám Ảnh"),
+        // hoặc bỏ từ đầu câu (vd: "Trong" + "Titanic").
+        var canCover = new bool[n + 1];
+        canCover[0] = true;
+        if (runStartsSentence) canCover[1] = true;
+
+        for (var i = 0; i < n; i++)
+        {
+            if (!canCover[i]) continue;
+            for (var len = 1; i + len <= n; len++)
+            {
+                var segment = len == 1 ? run[i] : string.Join(" ", run.GetRange(i, len));
+                var matched = len >= 2
+                    ? normalizedCorpus.Contains(segment, StringComparison.OrdinalIgnoreCase)
+                    : ContainsWholeWord(normalizedCorpus, segment);
+                if (matched) canCover[i + len] = true;
+            }
+        }
+        return canCover[n];
+    }
+
+    private static bool ContainsWholeWord(string corpus, string word)
+    {
+        var idx = 0;
+        while ((idx = corpus.IndexOf(word, idx, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var leftOk = idx == 0 || !char.IsLetterOrDigit(corpus[idx - 1]);
+            var rightPos = idx + word.Length;
+            var rightOk = rightPos >= corpus.Length || !char.IsLetterOrDigit(corpus[rightPos]);
+            if (leftOk && rightOk) return true;
+            idx += word.Length;
+        }
+        return false;
     }
 
     public static bool ValidateSeoIntro(

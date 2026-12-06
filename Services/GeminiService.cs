@@ -343,6 +343,7 @@ namespace MovieWeb.Services
                 "- KHÔNG chép lại câu của source_description (không được trùng chuỗi từ dài). Hãy diễn đạt lại hoàn toàn và bổ sung góc nhìn hữu ích từ dữ liệu có sẵn: phim phù hợp với ai, thể loại và không khí tác phẩm, phim bộ có bao nhiêu tập/trạng thái, có bản Vietsub hay thuyết minh không, cùng điểm nhấn về đạo diễn/diễn viên có trong JSON.\n" +
                 "- Không tiết lộ (spoil) phần kết. Không nhồi từ khóa (tên phim xuất hiện tối đa 2 lần).\n" +
                 "- Không viết \"xem phim miễn phí\", không emoji, không thẻ HTML, không URL, không lời kêu gọi kiểu quảng cáo.\n" +
+                "- Đa dạng cách mở đầu câu đầu tiên (tránh lặp mở đầu kiểu \"Được ...\"); dùng đúng vai trò từ JSON (đạo diễn là người dàn dựng/đạo diễn, không suy đoán biên kịch nếu JSON không ghi).\n" +
                 "- Chỉ viết hoa đầu câu và đúng các tên riêng có trong JSON; không viết hoa tùy tiện danh từ chung giữa câu." +
                 retryRule + "\n" +
                 "- CHỈ trả về đúng một JSON object hợp lệ dạng {\"intro\": \"...\"}, không bọc markdown hay chữ nào khác ngoài JSON.\n\n" +
