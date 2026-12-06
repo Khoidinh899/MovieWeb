@@ -223,6 +223,7 @@ builder.Services.AddHangfireServer(options =>
 builder.Services.AddScoped<PaymentReminderJob>();
 builder.Services.AddScoped<SendRealtimeNotificationJob>();
 builder.Services.AddScoped<SeoTranslateDescriptionJob>();
+builder.Services.AddScoped<SeoIntroGenerateJob>();
 
 // ===== SMTP EMAIL SENDER =====
 builder.Services.Configure<EmailSettings>(options =>
@@ -572,23 +573,28 @@ RecurringJob.AddOrUpdate<MovieWeb.Jobs.CleanupUnconfirmedUsersJob>(
     }
 );
 
-/*===== SEO ĐỢT A: DỊCH MÔ TẢ KHÔNG PHẢI TIẾNG VIỆT (SAU FEATURE FLAG) =====*/
+/*===== SEO ĐỢT A: DỊCH MÔ TẢ & VIẾT GIỚI THIỆU RIÊNG (SAU FEATURE FLAG) =====*/
 if (app.Configuration.GetValue("FeatureFlags:SeoContentJobs", false))
 {
+    var vnTz = TimeZoneInfo.FindSystemTimeZoneById(
+        OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok");
     RecurringJob.AddOrUpdate<SeoTranslateDescriptionJob>(
         recurringJobId: SeoTranslateDescriptionJob.RecurringJobId,
         methodCall: job => job.ExecuteAsync(false),
         cronExpression: "0 * * * *",
-        options: new RecurringJobOptions
-        {
-            TimeZone = TimeZoneInfo.FindSystemTimeZoneById(
-                OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok")
-        }
+        options: new RecurringJobOptions { TimeZone = vnTz }
+    );
+    RecurringJob.AddOrUpdate<SeoIntroGenerateJob>(
+        recurringJobId: SeoIntroGenerateJob.RecurringJobId,
+        methodCall: job => job.ExecuteAsync(false),
+        cronExpression: "30 * * * *",
+        options: new RecurringJobOptions { TimeZone = vnTz }
     );
 }
 else
 {
     RecurringJob.RemoveIfExists(SeoTranslateDescriptionJob.RecurringJobId);
+    RecurringJob.RemoveIfExists(SeoIntroGenerateJob.RecurringJobId);
 }
 
 }
