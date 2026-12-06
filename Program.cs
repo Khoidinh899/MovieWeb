@@ -222,6 +222,7 @@ builder.Services.AddHangfireServer(options =>
 // Register Hangfire Jobs
 builder.Services.AddScoped<PaymentReminderJob>();
 builder.Services.AddScoped<SendRealtimeNotificationJob>();
+builder.Services.AddScoped<SeoTranslateDescriptionJob>();
 
 // ===== SMTP EMAIL SENDER =====
 builder.Services.Configure<EmailSettings>(options =>
@@ -570,6 +571,25 @@ RecurringJob.AddOrUpdate<MovieWeb.Jobs.CleanupUnconfirmedUsersJob>(
             OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok")
     }
 );
+
+/*===== SEO ĐỢT A: DỊCH MÔ TẢ KHÔNG PHẢI TIẾNG VIỆT (SAU FEATURE FLAG) =====*/
+if (app.Configuration.GetValue("FeatureFlags:SeoContentJobs", false))
+{
+    RecurringJob.AddOrUpdate<SeoTranslateDescriptionJob>(
+        recurringJobId: SeoTranslateDescriptionJob.RecurringJobId,
+        methodCall: job => job.ExecuteAsync(false),
+        cronExpression: "0 * * * *",
+        options: new RecurringJobOptions
+        {
+            TimeZone = TimeZoneInfo.FindSystemTimeZoneById(
+                OperatingSystem.IsWindows() ? "SE Asia Standard Time" : "Asia/Bangkok")
+        }
+    );
+}
+else
+{
+    RecurringJob.RemoveIfExists(SeoTranslateDescriptionJob.RecurringJobId);
+}
 
 }
 

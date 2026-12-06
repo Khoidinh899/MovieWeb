@@ -1,7 +1,10 @@
 using System;
+using System.Linq;
+using System.Net;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
@@ -15,6 +18,7 @@ namespace MovieWeb.Services
     {
         Task<GeminiResponse> AnalyzeMovieRequestAsync(string userMessage, string conversationHistory = "", string mode = "by_name");
         Task<GeminiRecommendationResponse> AnalyzeRecommendationRequestAsync(string userMessage, string conversationHistory = "");
+        Task<string?> TranslateMovieDescriptionAsync(string name, string? originalName, string text, CancellationToken cancellationToken = default);
     }
 
     public class GeminiService : IGeminiService
@@ -301,6 +305,83 @@ namespace MovieWeb.Services
                     AiMessage = $"Lỗi hệ thống AI: {ex.Message} 😵"
                 };
             }
+        }
+
+        // ===== SEO ĐỢT A: DỊCH MÔ TẢ PHIM SANG TIẾNG VIỆT =====
+        public async Task<string?> TranslateMovieDescriptionAsync(string name, string? originalName, string text, CancellationToken cancellationToken = default)
+        {
+            var titleContext = string.IsNullOrWhiteSpace(originalName) || originalName.Equals(name, StringComparison.OrdinalIgnoreCase)
+                ? $"\"{name}\""
+                : $"\"{name}\" (tên gốc: \"{originalName}\")";
+
+            var prompt =
+                $"Hãy dịch đoạn mô tả phim sau sang tiếng Việt tự nhiên, mạch lạc.\n" +
+                $"Phim tham chiếu: {titleContext}.\n" +
+                $"Yêu cầu bắt buộc:\n" +
+                $"- Dịch trung thực ý gốc, giữ nguyên tên riêng khi phù hợp.\n" +
+                $"- KHÔNG thêm thông tin mới, KHÔNG suy đoán hay bịa tình tiết.\n" +
+                $"- Không viết quảng cáo, không nhắc MoonPhim, không dùng emoji, không thẻ HTML, không markdown.\n" +
+                $"- Chỉ trả về đúng văn bản thuần đã dịch, không lời mở đầu hay giải thích.\n\n" +
+                $"Đoạn mô tả gốc:\n{text}";
+
+            return await GenerateRawTextAsync(prompt, temperature: 0.2, cancellationToken);
+        }
+
+        protected async Task<string?> GenerateRawTextAsync(string prompt, double temperature, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(_apiKey))
+            {
+                throw new InvalidOperationException("GEMINI_API_KEY chưa được cấu hình.");
+            }
+
+            var requestBody = new
+            {
+                contents = new[]
+                {
+                    new { parts = new[] { new { text = prompt } } }
+                },
+                generationConfig = new
+                {
+                    temperature = temperature
+                },
+                safetySettings = new[]
+                {
+                    new { category = "HARM_CATEGORY_SEXUALLY_EXPLICIT", threshold = "BLOCK_NONE" },
+                    new { category = "HARM_CATEGORY_HATE_SPEECH", threshold = "BLOCK_NONE" },
+                    new { category = "HARM_CATEGORY_HARASSMENT", threshold = "BLOCK_NONE" },
+                    new { category = "HARM_CATEGORY_DANGEROUS_CONTENT", threshold = "BLOCK_NONE" }
+                }
+            };
+
+            var endpoint = $"/v1/models/{_model}:generateContent?key={_apiKey}";
+            using var content = new StringContent(JsonSerializer.Serialize(requestBody), Encoding.UTF8, "application/json");
+            using var response = await _httpClient.PostAsync(endpoint, content, cancellationToken);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var statusCode = response.StatusCode;
+                _logger.LogWarning("Gemini SEO API returned HTTP {StatusCode}", (int)statusCode);
+                if (statusCode == HttpStatusCode.TooManyRequests || (int)statusCode >= 500)
+                {
+                    throw new HttpRequestException($"Gemini API transient error HTTP {(int)statusCode}", null, statusCode);
+                }
+                return null;
+            }
+
+            var jsonResponse = await response.Content.ReadAsStringAsync(cancellationToken);
+            var geminiResult = JsonSerializer.Deserialize<GeminiApiResponse>(jsonResponse, new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true
+            });
+
+            var parts = geminiResult?.Candidates?.FirstOrDefault()?.Content?.Parts;
+            if (parts == null || parts.Count == 0)
+            {
+                return null;
+            }
+
+            var combined = string.Join("\n", parts.Select(p => p.Text).Where(t => !string.IsNullOrWhiteSpace(t))).Trim();
+            return string.IsNullOrWhiteSpace(combined) ? null : combined;
         }
     }
 
