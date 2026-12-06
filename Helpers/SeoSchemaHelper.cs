@@ -30,7 +30,7 @@ public static class SeoSchemaHelper
             ["name"] = movie.Name,
             ["url"] = canonicalUrl,
             ["image"] = GetFullImageUrl(movie.PosterUrl ?? movie.ThumbUrl),
-            ["description"] = SeoMetadata.Description(movie.Description, movie.Content, movie.Name)
+            ["description"] = MovieSeoContentBuilder.MetaDescription(movie)
         };
 
         if (movie.Year.HasValue)

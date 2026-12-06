@@ -13,6 +13,7 @@ public sealed record MovieCommentSnippet(string UserName, string Content, DateTi
 public sealed class MovieSeoContent
 {
     public string Intro { get; init; } = "";
+    public IReadOnlyList<string> ApprovedIntroParagraphs { get; init; } = [];
     public List<(string Question, string Answer)> Faq { get; init; } = [];
     public string? FaqSchemaJson { get; init; }
     public List<Movie> OtherParts { get; init; } = [];
@@ -49,6 +50,56 @@ public static partial class MovieSeoContentBuilder
         if (names.Any(n => n.Contains("thuyết minh") || n.Contains("thuyet minh"))) result.Add("Thuyết minh");
         if (names.Any(n => n.Contains("lồng tiếng") || n.Contains("long tieng"))) result.Add("Lồng tiếng");
         return result;
+    }
+
+    public static IReadOnlyList<string> ApprovedIntroParagraphs(Movie movie)
+    {
+        if (!string.Equals(movie.SeoIntroStatus, "approved", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(movie.SeoIntro))
+        {
+            return [];
+        }
+
+        return SeoTextHelper.NormalizeIntroParagraphs(movie.SeoIntro)
+            .Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+            .ToList();
+    }
+
+    public static string MetaDescription(Movie movie)
+    {
+        var name = (movie.Name ?? "Phim").Trim();
+        var original = !string.IsNullOrWhiteSpace(movie.OriginalName)
+            && !movie.OriginalName.Trim().Equals(name, StringComparison.OrdinalIgnoreCase)
+            ? movie.OriginalName.Trim()
+            : null;
+        var type = movie.Type?.ToLowerInvariant();
+        var kind = type == "single" ? "phim lẻ"
+            : type is "hoathinh" or "animation" ? "phim hoạt hình"
+            : type == "tvshows" ? "chương trình truyền hình"
+            : "phim bộ";
+        var countries = movie.Countries?.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Take(2).ToList() ?? [];
+        var genres = movie.Categories?.Select(c => c.Name).Where(n => !string.IsNullOrWhiteSpace(n)).Take(3).ToList() ?? [];
+        var lang = string.IsNullOrWhiteSpace(movie.Language) ? "Vietsub" : movie.Language.Trim();
+        var quality = string.IsNullOrWhiteSpace(movie.Quality) ? "HD" : movie.Quality.Trim();
+
+        var parts = new List<string>
+        {
+            $"Xem phim {name}{(movie.Year is > 1900 ? $" ({movie.Year})" : "")}{(original != null ? $" - {original}" : "")} là {kind}"
+            + (countries.Count > 0 ? $" {string.Join(" - ", countries)}" : "")
+            + (genres.Count > 0 ? $" thuộc thể loại {JoinVi(genres).ToLower(CultureInfo.GetCultureInfo("vi-VN"))}" : "")
+        };
+        parts.Add($"chất lượng {quality} bản {lang}, cập nhật đầy đủ thông tin và danh sách tập tại MoonPhim.");
+        var fallbackVi = string.Join(", ", parts);
+
+        return SeoMetadata.MovieDescription(
+            movie.SeoIntro,
+            movie.SeoIntroStatus,
+            movie.DescriptionVi,
+            movie.Description,
+            movie.Content,
+            name,
+            movie.Year,
+            fallbackVi);
     }
 
     public static MovieSeoContent Build(
@@ -172,6 +223,7 @@ public static partial class MovieSeoContentBuilder
         return new MovieSeoContent
         {
             Intro = string.Join(" ", intro),
+            ApprovedIntroParagraphs = ApprovedIntroParagraphs(movie),
             Faq = faq,
             FaqSchemaJson = faqSchema,
             OtherParts = otherParts.OrderBy(m => PartNumber(m.Name)).ToList(),

@@ -38,12 +38,12 @@
     // ===== ✅ BẮT ĐẦU KHỐI CHUẨN BỊ BIẾN SEO =====
     // ==========================================================
 
-    // 1. Chuẩn bị Mô tả (Description)
-    ViewData["SeoTitle"] = SeoMetadata.MovieTitle(Model.Name, Model.OriginalName, Model.Year, Model.Language);
-    if (selectedEpisodeName is not null)
-        ViewData["SeoTitle"] = $"{Model.Name} - Tập {selectedEpisodeName} | {Model.Language} | MoonPhim";
-    var seoDescription = SeoMetadata.Description(Model.Description, Model.Content,
-        $"Thông tin phim {Model.Name}{(Model.Year.HasValue ? $" ({Model.Year})" : "")}, tên gốc {Model.OriginalName ?? Model.Name}. Xem nội dung và danh sách tập trên MoonPhim.");
+    // 1. Chuẩn bị Title & Mô tả (Description) dùng chung với V1
+    ViewData["SeoTitle"] = SeoMetadata.MovieTitle(Model.Name, Model.OriginalName, Model.Year, Model.Language, selectedEpisodeName);
+    ViewData["Title"] = ViewData["SeoTitle"];
+    var seoDescription = MovieSeoContentBuilder.MetaDescription(Model);
+    var approvedIntroParagraphs = seo?.ApprovedIntroParagraphs ?? MovieSeoContentBuilder.ApprovedIntroParagraphs(Model);
+    var hasDescriptionVi = !string.IsNullOrWhiteSpace(Model.DescriptionVi);
 
     // 2. Chuẩn bị Ảnh (Image)
     var seoImage = (Model.PosterUrl?.StartsWith("http") == true
@@ -254,13 +254,39 @@
                         </a>
                     </div>
 
-                    @if (!string.IsNullOrEmpty(Model.Description))
+                    @if (approvedIntroParagraphs.Count > 0)
+                    {
+                        <div data-seo-intro="approved" class="mb-space-md rounded-xl border border-outline-variant/30 bg-surface-container/70 p-space-md backdrop-blur-md">
+                            <h3 class="mb-space-xs flex items-center gap-1 font-headline-sm text-headline-sm font-bold text-on-surface">
+                                <span class="material-symbols-outlined text-[20px] text-primary" aria-hidden="true">auto_stories</span> Giới Thiệu
+                            </h3>
+                            <div class="flex flex-col gap-space-xs font-body-md text-body-md leading-relaxed text-on-surface-variant">
+                                @foreach (var paragraph in approvedIntroParagraphs)
+                                {
+                                    <p class="m-0">@paragraph</p>
+                                }
+                            </div>
+                        </div>
+                    }
+
+                    @if (hasDescriptionVi || !string.IsNullOrEmpty(Model.Description) || !string.IsNullOrEmpty(Model.Content))
                     {
                         <div class="movie-description mb-space-md rounded-xl bg-surface-container/70 p-space-md backdrop-blur-md">
                             <h3 class="mb-space-xs flex items-center gap-1 font-headline-sm text-headline-sm font-bold text-on-surface">
-                                <span class="material-symbols-outlined text-[20px] text-primary">movie_edit</span> Tóm Tắt Nội Dung
+                                <span class="material-symbols-outlined text-[20px] text-primary">movie_edit</span> Nội Dung Phim
                             </h3>
-                            <div class="font-body-md text-body-md leading-relaxed text-on-surface-variant">@Html.Raw(Model.Description)</div>
+                            @if (hasDescriptionVi)
+                            {
+                                <div class="font-body-md text-body-md leading-relaxed text-on-surface-variant">@Model.DescriptionVi</div>
+                            }
+                            else if (!string.IsNullOrEmpty(Model.Description))
+                            {
+                                <div class="font-body-md text-body-md leading-relaxed text-on-surface-variant">@Html.Raw(Model.Description)</div>
+                            }
+                            else
+                            {
+                                <div class="font-body-md text-body-md leading-relaxed text-on-surface-variant">@Html.Raw(Model.Content)</div>
+                            }
                         </div>
                     }
 
