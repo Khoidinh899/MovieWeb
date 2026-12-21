@@ -71,6 +71,8 @@ services:
     volumes:
       - ./firebase-service-account.json:/app/firebase-service-account.json:ro
       - /home/ubuntu/moonphim-releases/seo-20261014T180608Z/keys:/root/.aspnet/DataProtection-Keys
+      # Ảnh WebP đã thu nhỏ (/img/w…): giữ qua các lần deploy, khỏi phải nén lại từ đầu.
+      - img_cache:/app/App_Data/img-cache
     networks:
       - moonphim_net
     expose:
@@ -110,6 +112,7 @@ services:
 
 volumes:
   postgres_data:
+  img_cache:
   certbot_www:
   certbot_conf:
 
