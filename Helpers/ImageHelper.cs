@@ -72,13 +72,25 @@ namespace MovieWeb.Helpers
             return ProxyablePath.IsMatch(rest) ? $"/img/w{width}/{rest}.webp" : url;
         }
 
-        /// <summary>srcset cho các bề rộng cho trước, vd "/img/w200/a.jpg.webp 200w, /img/w400/a.jpg.webp 400w". Rỗng nếu URL không qua trạm ảnh.</summary>
+        /// <summary>Bề rộng các bản WebP đưa vào srcset. Không dùng 200 (thu nhỏ quá → mờ khi phóng lên).</summary>
+        private static readonly int[] SrcSetWidths = { 400, 800, 1280 };
+
+        /// <summary>Bề rộng khai báo cho ảnh gốc VSMov trong srcset (ảnh gốc thường 2000–3840px).</summary>
+        private const int OriginalDescriptorWidth = 2000;
+
+        /// <summary>
+        /// srcset gồm bản WebP 400/800/1280 của trạm ảnh và ảnh gốc ở cuối. Trình duyệt tự chọn theo <c>sizes</c> × mật độ điểm ảnh:
+        /// điện thoại lấy bản 800/1280 (vài trăm KB thay vì 1–2 MB), màn lớn hoặc scale 200% vẫn lấy được bản đủ nét hoặc ảnh gốc,
+        /// nên không còn cảnh phóng to bản 200/400 bị mờ như trước. Tham số widths giữ để tương thích lời gọi cũ.
+        /// Rỗng nếu URL không qua được trạm ảnh (khi đó trình duyệt dùng src).
+        /// </summary>
         public static string WebpSrcSet(string? url, params int[] widths)
         {
-            // Có bề rộng dùng ảnh gốc thì bỏ srcset để trình duyệt lấy luôn src (ảnh gốc), không tải bản WebP nhỏ.
-            if (widths.Any(w => w >= OriginalFromWidth)) return "";
-            var parts = widths.Select(w => (Url: Webp(url, w), W: w)).Where(x => x.Url.StartsWith("/img/w", StringComparison.Ordinal));
-            return string.Join(", ", parts.Select(x => $"{x.Url} {x.W}w"));
+            if (string.IsNullOrEmpty(url) || !url.StartsWith(ApiImageBaseUrl, StringComparison.OrdinalIgnoreCase)) return "";
+            var rest = url.Substring(ApiImageBaseUrl.Length);
+            if (!ProxyablePath.IsMatch(rest)) return "";
+            var parts = SrcSetWidths.Select(w => $"/img/w{w}/{rest}.webp {w}w").Append($"{url} {OriginalDescriptorWidth}w");
+            return string.Join(", ", parts);
         }
     }
 }

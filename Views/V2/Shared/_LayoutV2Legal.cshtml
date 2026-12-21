@@ -4,7 +4,9 @@
 
 <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    @* Cho phép người dùng phóng to (trước đây chặn bằng maximum-scale/user-scalable=no). Ô nhập 16px trên iOS để Safari không tự phóng khi bấm vào ô. *@
+    <style>@@supports (-webkit-touch-callout: none) { input, select, textarea { font-size: 16px !important; } }</style>
     <meta name="monetag" content="1bd43555dd0c57f4ee0258b218db6891">
 
     <!-- Web App & PWA iOS Meta Tags -->
