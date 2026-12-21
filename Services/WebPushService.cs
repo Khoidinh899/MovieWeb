@@ -196,12 +196,12 @@ namespace MovieWeb.Services
         /// <summary>Chỉ cho đường dẫn nội bộ "/..." hoặc https://moonphim.me; còn lại về trang chủ.</summary>
         private static string SafeUrl(string? url)
         {
-            if (string.IsNullOrWhiteSpace(url)) return "/trang-chu";
+            if (string.IsNullOrWhiteSpace(url)) return "/";
             if (url.StartsWith('/') && !url.StartsWith("//")) return url;
             if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps
                 && uri.Host.Equals("moonphim.me", StringComparison.OrdinalIgnoreCase))
                 return uri.PathAndQuery;
-            return "/trang-chu";
+            return "/";
         }
     }
 }

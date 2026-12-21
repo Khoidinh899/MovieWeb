@@ -392,7 +392,7 @@
                 if (isExplore) {
                     executeSpaNavigation('/the-loai/phim-moi-cap-nhat', 'new');
                 } else {
-                    executeSpaNavigation('/trang-chu', 'home');
+                    executeSpaNavigation('/', 'home');
                 }
             });
         } else {
