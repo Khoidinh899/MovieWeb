@@ -214,7 +214,8 @@
                 }
                 e.stopPropagation();
 
-                document.querySelectorAll('.episode-list-item').forEach(el => el.classList.remove('active'));
+                // Chỉ bỏ class ở tập đang active (phim bộ dài có hàng nghìn nút tập; quét hết làm chậm phản hồi khi bấm).
+                document.querySelectorAll('.episode-list-item.active').forEach(el => el.classList.remove('active'));
                 epBtn.classList.add('active');
 
                 const src = epBtn.getAttribute('data-url');
