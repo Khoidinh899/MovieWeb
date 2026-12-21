@@ -303,13 +303,12 @@ namespace MovieWeb.Controllers
             // SEO v3: trang tập chỉ để xem, canonical luôn là trang phim (tránh hàng chục nghìn trang trùng 95%).
             var currentCanonicalUrl = movieCanonicalUrl;
 
-            string spintaxDesc = SeoContentHelper.GenerateEpisodeSpintax(movie, selectedEpisode, allEpisodes, serverDisplayNames);
-            ViewBag.SpintaxDescription = spintaxDesc;
+            // SEO: không còn sinh văn bản spintax (câu mẫu trộn ngẫu nhiên) — Google coi là nội dung tạo hàng loạt.
+            // Trang phim chỉ hiện phần giới thiệu dựng từ dữ liệu thật (SeoContent.Intro / bài đã duyệt).
             ViewBag.CanonicalUrl = currentCanonicalUrl;
             ViewBag.MovieSchemaJson = SeoSchemaHelper.BuildMovieOrSeriesSchema(movie, movieCanonicalUrl);
-            ViewBag.EpisodeSchemaJson = selectedEpisode == null
-                ? SeoSchemaHelper.BuildEpisodeAndVideoSchema(movie, null, movieCanonicalUrl, spintaxDesc)
-                : null;
+            // Trước đây gọi BuildEpisodeAndVideoSchema với episode = null nên luôn trả null; giữ nguyên kết quả đó.
+            ViewBag.EpisodeSchemaJson = null;
             ViewBag.BreadcrumbSchemaJson = SeoSchemaHelper.BuildBreadcrumbSchema(movie, null, movieCanonicalUrl, null);
             ViewBag.SeoContent = await BuildMovieSeoContentAsync(movie, canonicalGroups.Count, serverDisplayNames.Values, movieCanonicalUrl);
 

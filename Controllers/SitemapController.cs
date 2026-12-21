@@ -10,7 +10,9 @@ namespace MovieWeb.Controllers;
 
 public class SitemapController : Controller
 {
-    private const int MaxMovies = 10000;
+    // Một tệp sitemap được tối đa 50.000 URL. Trước đây cắt ở 10.000 làm hơn 1.000 phim (kể cả phim đang có traffic)
+    // không có trong sitemap. Để 45.000 chừa chỗ cho trang tĩnh, thể loại, quốc gia.
+    private const int MaxMovies = 45000;
     private const string CacheKey = "sitemap_xml";
     private const string IndexCacheKey = "sitemap_index_xml";
     private const int EpisodesPerSitemap = 2000; // Giới hạn tối đa 2.000 URL/tệp sitemap để bot cào nhanh

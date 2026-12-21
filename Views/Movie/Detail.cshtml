@@ -252,17 +252,6 @@
             </div>
         </div>
     }
-    else if (!string.IsNullOrWhiteSpace(ViewBag.SpintaxDescription as string))
-    {
-        <div class="seo-spintax-container container" style="margin-top: 15px; margin-bottom: 20px;">
-            <div class="seo-spintax-box" style="background: rgba(255, 255, 255, 0.03); border: 1px solid rgba(255, 255, 255, 0.08); border-left: 4px solid #e50914; border-radius: 8px; padding: 14px 18px; font-size: 0.95rem; line-height: 1.6; color: #ccc;">
-                <div style="font-weight: 600; color: #fff; margin-bottom: 6px; display: flex; align-items: center; gap: 8px;">
-                    <i class="fa-solid fa-circle-play" style="color: #e50914;"></i> Thông tin tập phim & Tóm tắt phát sóng
-                </div>
-                <p style="margin: 0;">@ViewBag.SpintaxDescription</p>
-            </div>
-        </div>
-    }
     
     @if (shouldShowEpisodeList)
     {
