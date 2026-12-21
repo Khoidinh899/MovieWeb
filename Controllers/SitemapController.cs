@@ -179,7 +179,7 @@ public class SitemapController : Controller
             sitemap.Add(element);
         }
 
-        foreach (var path in new[] { "/", "/trang-chu", "/the-loai/phim-le", "/the-loai/phim-bo",
+        foreach (var path in new[] { "/", "/the-loai/phim-le", "/the-loai/phim-bo",
             "/the-loai/hoat-hinh", "/the-loai/phim-moi-cap-nhat" }) Add(path);
 
         var movies = await _context.Movies.AsNoTracking()

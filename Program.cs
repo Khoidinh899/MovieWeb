@@ -599,7 +599,8 @@ RecurringJob.AddOrUpdate<MovieWeb.Jobs.CleanupUnconfirmedUsersJob>(
 app.MapControllerRoute(
     name: "landing",
     pattern: "",
-    defaults: new { controller = "Home", action = "Index" });
+    // SEO: "/" là trang chủ thật (trước là trang chào mỏng chỉ có 1 link). /trang-chu 301 về "/" (SeoMetadata.AliasPath).
+    defaults: new { controller = "TrangChu", action = "TrangChu" });
 
 app.MapControllerRoute(
     name: "trangchu",

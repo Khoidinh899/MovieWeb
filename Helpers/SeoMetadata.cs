@@ -39,7 +39,8 @@ public static partial class SeoMetadata
     public static string? AliasPath(string path) => path.TrimEnd('/').ToLowerInvariant() switch
     {
         "/home" or "/home/index" => "/",
-        "/trangchu" or "/trangchu/index" => "/trang-chu",
+        // Trang chủ thật ở "/"; /trang-chu (URL cũ) và /TrangChu gộp về "/" bằng 301.
+        "/trang-chu" or "/trangchu" or "/trangchu/index" or "/trangchu/trangchu" => "/",
         "/phim-moi" or "/the-loai/phim-moi" => "/the-loai/phim-moi-cap-nhat",
         "/the-loai/phim-trending" => "/phim-trending",
         _ => null
